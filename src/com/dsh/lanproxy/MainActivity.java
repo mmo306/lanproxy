@@ -307,6 +307,28 @@ public class MainActivity extends Activity {
         authContent.setOrientation(LinearLayout.VERTICAL);
         authContent.setPadding(0, dp(8), 0, 0);
 
+        final TextView tutorialToggle = title("授权教程 ▾", 12, ACCENT, false);
+        tutorialToggle.getPaint().setFlags(tutorialToggle.getPaint().getFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+        tutorialToggle.setPadding(0, 0, dp(6), dp(4));
+        final TextView tutorialText = title(
+            "1. 已 root：直接点「一键授权」，会自动执行 su 授权。\n"
+            + "2. Android 11+ 未 root：打开 开发者选项 → 无线调试 → 使用配对码配对设备，点「无线调试」按钮，填入系统弹窗显示的 6 位配对码和 IP 地址:端口，连接端口可留空自动发现。\n"
+            + "3. 已装 Shizuku：启动 Shizuku 服务后点「Shizuku 授权」。\n"
+            + "4. 其他情况：用另一台设备执行 adb shell pm grant com.dsh.lanproxy android.permission.WRITE_SECURE_SETTINGS。",
+            12, MUTED, false);
+        tutorialText.setLineSpacing(dp(2), 1.15f);
+        tutorialText.setPadding(0, 0, 0, dp(6));
+        tutorialText.setVisibility(View.GONE);
+        tutorialToggle.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                boolean show = tutorialText.getVisibility() != View.VISIBLE;
+                tutorialText.setVisibility(show ? View.VISIBLE : View.GONE);
+                tutorialToggle.setText(show ? "授权教程 ▴" : "授权教程 ▾");
+            }
+        });
+        authContent.addView(tutorialToggle);
+        authContent.addView(tutorialText);
+
         LinearLayout permRow = new LinearLayout(this);
         permRow.setOrientation(LinearLayout.HORIZONTAL);
         permRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -479,7 +501,7 @@ public class MainActivity extends Activity {
         coolRow.addView(coolLink);
         footer.addView(coolRow);
 
-        String ver = "1.9";
+        String ver = "2.0";
         try {
             ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception ignored) { }
