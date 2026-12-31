@@ -621,6 +621,16 @@ public class MainActivity extends Activity {
             show("已通过 root 完成授权", true);
             return;
         }
+        // 2) Shizuku 已就绪时优先用 Shizuku 执行
+        if (shizukuReady()) {
+            shizukuFlow();
+            return;
+        }
+        // 3) 已配对过无线调试：直接复用无线 ADB 自动执行授权
+        if (sp.getBoolean("wdb_paired", false)) {
+            autoWirelessGrant();
+            return;
+        }
         String cmd = "adb shell pm grant " + getPackageName() + " " + PERM;
         String localCmd = "pm grant " + getPackageName() + " " + PERM;
         new AlertDialog.Builder(this)
@@ -638,10 +648,9 @@ public class MainActivity extends Activity {
                     } catch (Exception e) { show("复制失败", false); }
                 }
             })
-            .setNeutralButton("打开开发者选项", new android.content.DialogInterface.OnClickListener() {
+            .setNeutralButton("无线调试配对", new android.content.DialogInterface.OnClickListener() {
                 public void onClick(android.content.DialogInterface d, int which) {
-                    try { startActivity(new Intent("android.settings.APPLICATION_DEVELOPMENT_SETTINGS")); }
-                    catch (Exception e) { show("无法打开开发者选项", false); }
+                    wirelessDebuggingFlow();
                 }
             })
             .setNegativeButton("关闭", null)
@@ -874,7 +883,7 @@ public class MainActivity extends Activity {
     }
 
     /** 依次尝试候选端口建立 ADB 连接并执行授权命令。 */
-    private boolean tryConnectAndGrant(PrivateKey key, String certPem, List<Integer> ports, final StringBuilder out) {
+    private int tryConnectAndGrant(PrivateKey key, String certPem, List<Integer> ports, final StringBuilder out) {
         for (Integer portBox : ports) {
             int port = portBox.intValue();
             for (String host : new String[]{"127.0.0.1", "::1"}) {
@@ -886,13 +895,116 @@ public class MainActivity extends Activity {
                         String r = c.shell("pm grant " + getPackageName() + " " + PERM);
                         if (out != null && r != null) out.append(r.trim());
                         c.close();
-                        return true;
+                        return port;
                     }
                 } catch (Throwable ignored) { }
                 try { c.close(); } catch (Throwable ignored) { }
             }
         }
-        return false;
+        return -1;
+    }
+
+    /** 读取系统属性 service.adb.tls.port（无线调试开启时通常为连接端口）。 */
+    private int getPropConnectPort() {
+        try {
+            Process p = Runtime.getRuntime().exec(new String[]{"getprop", "service.adb.tls.port"});
+            java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()));
+            String line = br.readLine();
+            br.close();
+            p.waitFor();
+            if (line != null) {
+                line = line.trim();
+                if (line.length() > 0) {
+                    int port = Integer.parseInt(line);
+                    if (port > 0 && port <= 65535) return port;
+                }
+            }
+        } catch (Throwable ignored) { }
+        return -1;
+    }
+
+    /** 兜底：并发扫描本机 30000-65535 的开放端口（仅取前 8 个），用于找不到蓝牙/属性端口时。 */
+    private List<Integer> scanOpenLocalPorts() {
+        final List<Integer> open = java.util.Collections.synchronizedList(new ArrayList<Integer>());
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(96);
+        for (int port = 30000; port <= 65535; port++) {
+            if (open.size() >= 8) break;
+            final int p = port;
+            pool.execute(new Runnable() {
+                public void run() {
+                    if (open.size() >= 8) return;
+                    Socket so = new Socket();
+                    try {
+                        so.connect(new InetSocketAddress("127.0.0.1", p), 120);
+                        open.add(p);
+                    } catch (Throwable ignored) { }
+                    finally { try { so.close(); } catch (Throwable ignored) { } }
+                }
+            });
+        }
+        pool.shutdown();
+        try { pool.awaitTermination(10, TimeUnit.SECONDS); } catch (Throwable ignored) { }
+        pool.shutdownNow();
+        return new ArrayList<Integer>(open);
+    }
+
+    /** 收集无线调试连接端口候选：缓存端口 → 系统属性 → mDNS → /proc 监听 → 端口扫描。 */
+    private List<Integer> wirelessCandidates() {
+        List<Integer> candidates = new ArrayList<Integer>();
+        try {
+            String cached = sp.getString("wdb_conn_port", "");
+            if (cached.length() > 0) {
+                int cp = Integer.parseInt(cached);
+                if (cp >= 1 && cp <= 65535) candidates.add(cp);
+            }
+        } catch (Throwable ignored) { }
+        int prop = getPropConnectPort();
+        if (prop > 0 && !candidates.contains(prop)) candidates.add(prop);
+        int mdns = mdnsConnectPort();
+        if (mdns > 0 && !candidates.contains(mdns)) candidates.add(mdns);
+        for (Integer p : procListenPorts()) if (!candidates.contains(p)) candidates.add(p);
+        if (candidates.isEmpty()) candidates.addAll(scanOpenLocalPorts());
+        return candidates;
+    }
+
+    /** 复用已配对的无线调试自动执行 pm grant。 */
+    private void autoWirelessGrant() {
+        show("正在通过已配对的无线调试执行授权…", true);
+        new Thread(new Runnable() {
+            public void run() {
+                String msg;
+                boolean ok = false;
+                try {
+                    String keyPem = readAssetText("adbkey.txt");
+                    String certPem = readAssetText("adbcert.txt");
+                    PrivateKey key = AdbClient.loadKey(keyPem);
+                    List<Integer> candidates = wirelessCandidates();
+                    StringBuilder out = new StringBuilder();
+                    int port = tryConnectAndGrant(key, certPem, candidates, out);
+                    if (port > 0) sp.edit().putString("wdb_conn_port", String.valueOf(port)).apply();
+                    if (port > 0 && hasWriteSecureSettings()) {
+                        ok = true;
+                        msg = "已通过无线调试完成授权";
+                    } else if (port > 0) {
+                        msg = "无线调试已连接，但授权未生效：" + out.toString();
+                    } else {
+                        msg = "未连接到无线调试（请确认无线调试已开启），可点「无线调试」重新配对或手动填写连接端口";
+                    }
+                } catch (Throwable t) {
+                    msg = "无线调试授权异常：" + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
+                }
+                final boolean fok = ok;
+                final String fm = msg;
+                ui.post(new Runnable() {
+                    public void run() {
+                        refreshPermission();
+                        if (fok) markAuthSource("wireless");
+                        refreshAuthList();
+                        show(fm, fok);
+                    }
+                });
+            }
+        }).start();
     }
 
     private void wirelessPairAndGrant(final int pairPort, final String code, final int userConnectPort) {
@@ -911,19 +1023,16 @@ public class MainActivity extends Activity {
                         PrivateKey key = AdbClient.loadKey(keyPem);
                         List<Integer> candidates = new ArrayList<Integer>();
                         if (userConnectPort > 0) candidates.add(userConnectPort);
-                        else {
-                            int mdns = mdnsConnectPort();
-                            if (mdns > 0) candidates.add(mdns);
-                            if (candidates.isEmpty()) candidates.addAll(procListenPorts());
-                        }
+                        else candidates.addAll(wirelessCandidates());
                         StringBuilder out = new StringBuilder();
-                        boolean connected = tryConnectAndGrant(key, certPem, candidates, out);
+                        int connectedPort = tryConnectAndGrant(key, certPem, candidates, out);
                         sp.edit().putBoolean("wdb_paired", true).apply();
-                        if (connected && hasWriteSecureSettings()) {
+                        if (connectedPort > 0) sp.edit().putString("wdb_conn_port", String.valueOf(connectedPort)).apply();
+                        if (connectedPort > 0 && hasWriteSecureSettings()) {
                             ok = true;
                             msg = "无线调试配对并授权成功";
                         } else {
-                            msg = connected ? ("已配对，但授权未生效：" + out.toString()) : "配对成功，但未找到可用的连接端口，请在无线调试页面查看端口后手动填写";
+                            msg = connectedPort > 0 ? ("已配对，但授权未生效：" + out.toString()) : "配对成功，但未找到可用的连接端口，请在无线调试页面查看端口后手动填写";
                         }
                     }
                 } catch (Throwable t) {
