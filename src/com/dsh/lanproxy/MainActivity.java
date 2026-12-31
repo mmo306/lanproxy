@@ -87,7 +87,7 @@ public class MainActivity extends Activity {
 
     private EditText hostEdit, portEdit;
     private String localIp;
-    private TextView ipText, statusText, resultText, permText;
+    private TextView ipText, statusText, resultText, permText, scanStatus;
     private TextView[] authRows;
     private LinearLayout authContent;
     private TextView authToggle;
@@ -290,6 +290,9 @@ public class MainActivity extends Activity {
         scanBtn.setLayoutParams(slp);
         scanBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { scanLanDevices(); } });
         ipCard.addView(scanBtn);
+        scanStatus = title("", 12, MUTED, false);
+        scanStatus.setPadding(0, dp(6), 0, 0);
+        ipCard.addView(scanStatus);
         root.addView(ipCard);
 
         // 授权模块（可折叠：点击标题展开/收起二级内容）
@@ -1112,14 +1115,15 @@ public class MainActivity extends Activity {
         if (localIp == null) detectIp();
         if (localIp == null) { show("未检测到本机局域网 IP，请先连接 Wi-Fi", false); return; }
         final String lip = localIp;
-        show("正在扫描局域网设备，请稍候…", true);
+        scanStatus.setTextColor(MUTED);
+        scanStatus.setText("正在扫描局域网设备，请稍候…");
         new Thread(new Runnable() {
             public void run() {
                 final List<String[]> devs = scanLan(lip);
                 ui.post(new Runnable() {
                     public void run() {
-                        resultText.setTextColor(TEXT);
-                        resultText.setText("扫描完成，共发现 " + devs.size() + " 台设备");
+                        scanStatus.setTextColor(OK);
+                        scanStatus.setText("扫描完成，共发现 " + devs.size() + " 台设备");
                         showLanDialog(devs);
                     }
                 });
