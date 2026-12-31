@@ -51,6 +51,8 @@ import rikka.shizuku.ShizukuRemoteProcess;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.InetAddress;
@@ -1228,25 +1230,92 @@ public class MainActivity extends Activity {
                 catch (Exception e) { return a.compareTo(b); }
             }
         });
+        // 先尝试 SSDP/UPnP 与 NetBIOS 获取真实设备名
+        final java.util.Map<String, String> ssdp = ssdpNames();
         List<String[]> out = new ArrayList<String[]>();
         java.util.concurrent.ExecutorService dnsPool = java.util.concurrent.Executors.newFixedThreadPool(16);
         for (final String ip : sorted) {
             String name = "未知设备";
-            try {
-                java.util.concurrent.Future<String> f = dnsPool.submit(new java.util.concurrent.Callable<String>() {
-                    public String call() {
-                        try { return InetAddress.getByName(ip).getCanonicalHostName(); } catch (Throwable t) { return null; }
-                    }
-                });
-                String n = f.get(800, TimeUnit.MILLISECONDS);
-                if (n != null && n.length() > 0 && !n.equals(ip)) name = n;
-            } catch (Throwable ignored) { }
+            String upnp = ssdp.get(ip);
+            if (upnp != null && upnp.length() > 0) name = upnp;
+            if (name.equals("未知设备")) {
+                String nb = netbiosName(ip);
+                if (nb != null && nb.length() > 0) name = nb;
+            }
+            if (name.equals("未知设备")) {
+                try {
+                    java.util.concurrent.Future<String> f = dnsPool.submit(new java.util.concurrent.Callable<String>() {
+                        public String call() {
+                            try { return InetAddress.getByName(ip).getCanonicalHostName(); } catch (Throwable t) { return null; }
+                        }
+                    });
+                    String n = f.get(600, TimeUnit.MILLISECONDS);
+                    if (n != null && n.length() > 0 && !n.equals(ip)) name = n;
+                } catch (Throwable ignored) { }
+            }
+            String rawName = name;
+            String custom = getCustomName(ip);
+            String display = (custom != null && custom.length() > 0) ? (custom + "(" + rawName + ")") : rawName;
             String mac = macs.get(ip);
-            if (name.equals("未知设备") && mac != null) name = "未知设备";
-            out.add(new String[]{name, ip, mac == null ? "" : mac});
+            out.add(new String[]{display, ip, mac == null ? "" : mac, rawName});
         }
         dnsPool.shutdownNow();
         return out;
+    }
+
+    private JSONObject customNames() {
+        try { return new JSONObject(sp.getString("lan_names", "{}")); }
+        catch (Throwable t) { return new JSONObject(); }
+    }
+
+    private String getCustomName(String ip) {
+        try { return customNames().optString(ip, ""); } catch (Throwable t) { return ""; }
+    }
+
+    private void setCustomName(String ip, String name) {
+        try {
+            JSONObject o = customNames();
+            if (name == null || name.trim().length() == 0) o.remove(ip); else o.put(ip, name.trim());
+            sp.edit().putString("lan_names", o.toString()).apply();
+        } catch (Throwable ignored) { }
+    }
+
+    private void askRenameDevice(final String ip, final String current, final List<String[]> devs) {
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        String oldCustom = getCustomName(ip);
+        input.setText(oldCustom.length() > 0 ? oldCustom : ("未知设备".equals(current) ? "" : current));
+        input.setHint("设备名称，例如：客厅电视");
+        input.setSelectAllOnFocus(true);
+        input.setPadding(dp(20), dp(12), dp(20), dp(12));
+        new AlertDialog.Builder(this)
+            .setTitle("修改设备名称  " + ip)
+            .setView(input)
+            .setPositiveButton("保存", new android.content.DialogInterface.OnClickListener() {
+                public void onClick(android.content.DialogInterface d, int which) {
+                    String nm = input.getText().toString().trim();
+                    setCustomName(ip, nm);
+                    for (String[] item : devs) {
+                        if (item[1].equals(ip)) {
+                            String raw = item.length > 3 ? item[3] : item[0];
+                            item[3] = raw;
+                            item[0] = nm.length() == 0 ? raw : (nm + "(" + raw + ")");
+                            break;
+                        }
+                    }
+                    saveCachedDevices(devs);
+                    show("已保存设备名称", true);
+                    ui.post(new Runnable() { public void run() { showLanDialog(devs); } });
+                }
+            })
+            .setNeutralButton("恢复默认", new android.content.DialogInterface.OnClickListener() {
+                public void onClick(android.content.DialogInterface d, int which) {
+                    setCustomName(ip, "");
+                    show("已恢复默认名称，重新扫描后生效", true);
+                }
+            })
+            .setNegativeButton("取消", null)
+            .show();
     }
 
     private void saveCachedDevices(List<String[]> devs) {
@@ -1255,6 +1324,7 @@ public class MainActivity extends Activity {
             for (String[] d : devs) {
                 JSONObject o = new JSONObject();
                 o.put("name", d[0]); o.put("ip", d[1]); o.put("mac", d[2] == null ? "" : d[2]);
+                o.put("raw", d.length > 3 ? d[3] : d[0]);
                 arr.put(o);
             }
             sp.edit().putString("lan_devices", arr.toString()).apply();
@@ -1270,7 +1340,13 @@ public class MainActivity extends Activity {
             JSONArray arr = new JSONArray(raw);
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.getJSONObject(i);
-                out.add(new String[]{o.optString("name"), o.optString("ip"), o.optString("mac")});
+                String nm = o.optString("name");
+                String rawName = o.optString("raw", "");
+                if (rawName.length() == 0) {
+                    int p1 = nm.indexOf("(");
+                    rawName = (p1 > 0 && nm.endsWith(")")) ? nm.substring(p1 + 1, nm.length() - 1) : nm;
+                }
+                out.add(new String[]{nm, o.optString("ip"), o.optString("mac"), rawName});
             }
         } catch (Throwable ignored) { }
         return out;
@@ -1281,6 +1357,119 @@ public class MainActivity extends Activity {
         if (count <= 0) { lanCacheLink.setVisibility(View.GONE); return; }
         lanCacheLink.setVisibility(View.VISIBLE);
         lanCacheLink.setText("查看已保存的局域网设备（" + count + "）▸");
+    }
+
+    /** SSDP/UPnP 发现：发送 M-SEARCH，读取 LOCATION 指向的 XML 里的 friendlyName。 */
+    private java.util.Map<String, String> ssdpNames() {
+        final java.util.Map<String, String> names = new java.util.HashMap<String, String>();
+        final java.util.Map<String, String> locations = new java.util.LinkedHashMap<String, String>();
+        DatagramSocket sock = null;
+        try {
+            String msg = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: ssdp:all\r\n\r\n";
+            byte[] data = msg.getBytes("UTF-8");
+            sock = new DatagramSocket();
+            sock.setSoTimeout(1200);
+            sock.send(new DatagramPacket(data, data.length, InetAddress.getByName("239.255.255.250"), 1900));
+            long end = System.currentTimeMillis() + 2200;
+            byte[] buf = new byte[2048];
+            while (System.currentTimeMillis() < end) {
+                DatagramPacket p = new DatagramPacket(buf, buf.length);
+                try { sock.receive(p); } catch (Throwable t) { break; }
+                String resp = new String(p.getData(), 0, p.getLength(), "UTF-8");
+                String ip = p.getAddress().getHostAddress();
+                int i = resp.toLowerCase().indexOf("location:");
+                if (i >= 0) {
+                    int e = resp.indexOf('\r', i);
+                    if (e < 0) e = resp.indexOf('\n', i);
+                    if (e > i) {
+                        String loc = resp.substring(i + 9, e).trim();
+                        if (loc.startsWith("http") && !locations.containsKey(ip)) locations.put(ip, loc);
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        finally { if (sock != null) try { sock.close(); } catch (Throwable ignored) { } }
+        for (java.util.Map.Entry<String, String> en : locations.entrySet()) {
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(en.getValue()).openConnection();
+                c.setConnectTimeout(600); c.setReadTimeout(600);
+                if (c.getResponseCode() == 200) {
+                    InputStream in = c.getInputStream();
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    byte[] b = new byte[2048]; int n; int total = 0;
+                    while ((n = in.read(b)) > 0 && total < 32768) { bos.write(b, 0, n); total += n; }
+                    in.close();
+                    String xml = new String(bos.toByteArray(), "UTF-8");
+                    String nm = tagValue(xml, "friendlyName");
+                    if (nm == null || nm.length() == 0) nm = tagValue(xml, "modelName");
+                    if (nm != null && nm.length() > 0 && !nm.equals("Unknown")) names.put(en.getKey(), nm);
+                }
+            } catch (Throwable ignored) { }
+            finally { if (c != null) c.disconnect(); }
+        }
+        return names;
+    }
+
+    private String tagValue(String xml, String tag) {
+        try {
+            int i = xml.indexOf("<" + tag + ">");
+            if (i < 0) return null;
+            i += tag.length() + 2;
+            int e = xml.indexOf("</" + tag + ">", i);
+            if (e < 0) return null;
+            String v = xml.substring(i, e).trim();
+            return v.length() > 48 ? v.substring(0, 48) : v;
+        } catch (Throwable t) { return null; }
+    }
+
+    /** NetBIOS 节点状态查询（UDP 137），可拿到 Windows/Samba/NAS 的计算机名。 */
+    private String netbiosName(String ip) {
+        DatagramSocket ds = null;
+        try {
+            byte[] req = new byte[50];
+            req[0] = 0x12; req[1] = 0x34; req[2] = 0x00; req[3] = 0x00;
+            req[4] = 0x00; req[5] = 0x01; req[6] = 0; req[7] = 0;
+            req[8] = 0; req[9] = 0; req[10] = 0; req[11] = 0;
+            int p = 12;
+            req[p++] = 0x20;
+            req[p++] = 'C'; req[p++] = 'K'; // '*' (0x2A) 的 NetBIOS 编码
+            for (int i = 1; i < 16; i++) { req[p++] = 'A'; req[p++] = 'A'; }
+            req[p++] = 0x00;
+            req[p++] = 0x00; req[p++] = 0x21; // NBSTAT
+            req[p++] = 0x00; req[p++] = 0x01; // IN
+            ds = new DatagramSocket();
+            ds.setSoTimeout(450);
+            ds.send(new DatagramPacket(req, p, InetAddress.getByName(ip), 137));
+            byte[] buf = new byte[1024];
+            DatagramPacket resp = new DatagramPacket(buf, buf.length);
+            ds.receive(resp);
+            int len = resp.getLength();
+            if (len < 60) return null;
+            // 跳过 12 字节头 + 2 字节名称指针 + 10 字节 type/class/ttl/rdlen + 1 字节 num_names
+            int off = 12;
+            if ((buf[off] & 0xC0) == 0xC0) off += 2; else { return null; }
+            off += 10; // type(2)+class(2)+ttl(4)+rdlength(2)
+            if (off >= len) return null;
+            int num = buf[off] & 0xFF; off += 1;
+            for (int i = 0; i < num && off + 18 <= len; i++) {
+                int start = off;
+                StringBuilder sb = new StringBuilder();
+                for (int j = 0; j < 15; j++) {
+                    int ch = buf[start + j] & 0xFF;
+                    if (ch == 0) break;
+                    if (ch >= 32 && ch < 127) sb.append((char) ch);
+                }
+                int suffix = buf[start + 15] & 0xFF;
+                int flags = (buf[start + 16] & 0xFF) | ((buf[start + 17] & 0xFF) << 8);
+                String nm = sb.toString().trim();
+                boolean group = (flags & 0x8000) != 0;
+                if (!group && nm.length() > 0 && (suffix == 0x00 || suffix == 0x20)) return nm;
+                off += 18;
+            }
+        } catch (Throwable ignored) { }
+        finally { if (ds != null) try { ds.close(); } catch (Throwable ignored) { } }
+        return null;
     }
 
     private void showLanDialog(List<String[]> devs) {
@@ -1297,7 +1486,11 @@ public class MainActivity extends Activity {
             row.setPadding(0, dp(10), 0, dp(10));
             LinearLayout txt = new LinearLayout(this);
             txt.setOrientation(LinearLayout.VERTICAL);
-            txt.addView(title(d[0], 14, TEXT, true));
+            TextView nameTv = title(d[0], 14, TEXT, true);
+            nameTv.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { askRenameDevice(d[1], d.length > 3 ? d[3] : d[0], devs); }
+            });
+            txt.addView(nameTv);
             if (d[2] != null && d[2].length() > 0) {
                 TextView macTv = title(d[2], 11, MUTED, false);
                 macTv.setPadding(0, dp(2), 0, 0);
@@ -1318,6 +1511,13 @@ public class MainActivity extends Activity {
                 }
             });
             row.addView(ipTv);
+            TextView renameTv = title("改名", 12, MUTED, false);
+            renameTv.getPaint().setFlags(renameTv.getPaint().getFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+            renameTv.setPadding(dp(8), dp(6), 0, dp(6));
+            renameTv.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { askRenameDevice(d[1], d.length > 3 ? d[3] : d[0], devs); }
+            });
+            row.addView(renameTv);
             list.addView(row);
             View divider = new View(this);
             divider.setBackgroundColor(STROKE);
