@@ -101,6 +101,7 @@ public class MainActivity extends Activity {
     private TextView[] authRows;
     private TextView lanCacheLink;
     private ProgressDialog updateProgress;
+    private Button checkUpdateBtn;
     private Dialog updateDialogObj, downloadDialog;
     private ProgressBar downloadBar;
     private TextView downloadStatus;
@@ -578,7 +579,7 @@ public class MainActivity extends Activity {
         aboutContent.setGravity(Gravity.CENTER_HORIZONTAL);
         aboutContent.setPadding(0, dp(10), 0, dp(4));
 
-        Button checkUpdateBtn = button("检查更新", false);
+        checkUpdateBtn = button("检查更新", false);
         checkUpdateBtn.setTextSize(14);
         checkUpdateBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { checkUpdate(true); }
@@ -1208,7 +1209,7 @@ public class MainActivity extends Activity {
     }
 
     private void checkUpdate(final boolean manual) {
-        if (manual) show("正在检查更新…", true);
+        if (manual && checkUpdateBtn != null) { checkUpdateBtn.setText("正在检查…"); }
         new Thread(new Runnable() {
             public void run() {
                 String tag = null, body = null, apkUrl = null;
@@ -1242,21 +1243,22 @@ public class MainActivity extends Activity {
                 ui.post(new Runnable() {
                     public void run() {
                         if (ftag == null || ftag.length() == 0) {
-                            if (manual) show("检查更新失败，请检查网络后重试", false);
+                            if (manual) { setCheckBtnText("检查失败"); toastOnly("检查更新失败，请检查网络后重试"); }
                             return;
                         }
                         int latest = versionCodeOf(ftag);
                         int cur = currentVersionCode();
                         if (latest <= cur) {
-                            if (manual) show("已是最新版本 v" + currentVersionName(), true);
+                            if (manual) { setCheckBtnText("已是最新"); toastOnly("已是最新版本 v" + currentVersionName()); }
                             return;
                         }
                         String skipped = sp.getString("skip_update_tag", "");
                         if (!manual && ftag.equals(skipped)) return;
                         if (furl == null || furl.length() == 0) {
-                            if (manual) show("最新版本未找到 APK 下载链接", false);
+                            if (manual) { setCheckBtnText("检查失败"); toastOnly("最新版本未找到 APK 下载链接"); }
                             return;
                         }
+                        if (checkUpdateBtn != null) checkUpdateBtn.setText("检查更新");
                         showUpdateDialog(ftag, fbody, furl);
                     }
                 });
@@ -1302,7 +1304,7 @@ public class MainActivity extends Activity {
             public void onClick(View v) {
                 sp.edit().putString("skip_update_tag", tag).apply();
                 if (updateDialogObj != null) updateDialogObj.dismiss();
-                show("已设置不再提醒该版本", true);
+                toastOnly("已设置不再提醒该版本");
             }
         });
         btnRow.addView(neverBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
@@ -1411,10 +1413,10 @@ public class MainActivity extends Activity {
                     public void run() {
                         if (downloadDialog != null && downloadDialog.isShowing()) { try { downloadDialog.dismiss(); } catch (Throwable ignored) { } }
                         if (ferr != null || fout == null || fout.length() == 0) {
-                            show("下载失败：" + (ferr == null ? "文件为空" : ferr), false);
+                            toastOnly("下载失败：" + (ferr == null ? "文件为空" : ferr));
                             return;
                         }
-                        show("下载完成，正在打开安装器…", true);
+                        toastOnly("下载完成，正在打开安装器…");
                         installApk(fout);
                     }
                 });
@@ -1430,7 +1432,7 @@ public class MainActivity extends Activity {
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(i);
         } catch (Throwable t) {
-            show("无法打开安装器：" + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()), false);
+            toastOnly("无法打开安装器：" + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()));
         }
     }
 
@@ -2093,6 +2095,21 @@ public class MainActivity extends Activity {
                 ui.post(new Runnable() { public void run() { resultText.setText(out); resultText.setTextColor(TEXT); } });
             }
         }).start();
+    }
+
+    private void toastOnly(String s) {
+        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+    }
+
+    /** 在「检查更新」按钮上显示结果文字，2.5 秒后恢复为“检查更新”。 */
+    private void setCheckBtnText(final String text) {
+        if (checkUpdateBtn == null) return;
+        checkUpdateBtn.setText(text);
+        checkUpdateBtn.postDelayed(new Runnable() {
+            public void run() {
+                if (checkUpdateBtn != null) checkUpdateBtn.setText("检查更新");
+            }
+        }, 2500);
     }
 
     private void show(String s, boolean ok) {
