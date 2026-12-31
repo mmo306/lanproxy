@@ -40,6 +40,9 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import rikka.shizuku.Shizuku;
+import rikka.shizuku.ShizukuRemoteProcess;
+
 import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.InetAddress;
@@ -63,6 +66,7 @@ public class MainActivity extends Activity {
     private static final int OK = Color.rgb(63, 185, 80);
     private static final int ERR = Color.rgb(248, 81, 73);
     private static final String REPO_URL = "https://github.com/mmo306/lanproxy";
+    private static final String SHIZUKU_PKG = "moe.shizuku.manager";
     private static final String COOLAPK_URL = "https://www.coolapk.com/u/32880053";
     private static final String AUTHOR = "@维西小e";
     private static final String REPO_LABEL = "@delay no more(mmo306)";
@@ -78,11 +82,21 @@ public class MainActivity extends Activity {
     private int selectedProfile = -1;
     private SharedPreferences sp;
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Shizuku.OnRequestPermissionResultListener shizukuListener = new Shizuku.OnRequestPermissionResultListener() {
+        public void onRequestPermissionResult(int requestCode, int grantResult) {
+            if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                ui.post(new Runnable() { public void run() { runShizukuGrant(); } });
+            } else {
+                ui.post(new Runnable() { public void run() { show("Shizuku 授权被拒绝", false); } });
+            }
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         sp = getSharedPreferences("lanproxy", MODE_PRIVATE);
+        try { Shizuku.addRequestPermissionResultListener(shizukuListener); } catch (Throwable ignored) { }
         loadProfiles();
         setContentView(buildUi());
         refreshStatus();
@@ -268,9 +282,21 @@ public class MainActivity extends Activity {
         grant.setPadding(dp(14), dp(8), dp(14), dp(8));
         permRow.addView(grant);
         permCard.addView(permRow);
-        TextView permHint = title("该权限只能由 ADB/root 授予，点击「一键授权」可尝试 root 或复制命令", 12, MUTED, false);
+        TextView permHint = title("该权限只能由 ADB / root / Shizuku 授予，点击上方按钮可尝试授权", 12, MUTED, false);
         permHint.setPadding(0, dp(4), 0, 0);
         permCard.addView(permHint);
+        LinearLayout authRow = new LinearLayout(this);
+        authRow.setOrientation(LinearLayout.HORIZONTAL);
+        authRow.setPadding(0, dp(8), 0, 0);
+        Button shizukuBtn = button("Shizuku 授权", false);
+        shizukuBtn.setTextSize(14);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        alp.rightMargin = dp(8);
+        authRow.addView(shizukuBtn, alp);
+        Button wifiBtn = button("无线调试", false);
+        wifiBtn.setTextSize(14);
+        authRow.addView(wifiBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        permCard.addView(authRow);
         root.addView(permCard);
 
         // 代理地址卡片
@@ -394,7 +420,7 @@ public class MainActivity extends Activity {
         coolRow.addView(coolLink);
         footer.addView(coolRow);
 
-        String ver = "1.5";
+        String ver = "1.6";
         try {
             ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception ignored) { }
@@ -417,6 +443,8 @@ public class MainActivity extends Activity {
         test.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { testProxy(); } });
         refresh.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { refreshStatus(); } });
         grant.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { grantPermissionFlow(); } });
+        shizukuBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { shizukuFlow(); } });
+        wifiBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { wirelessDebuggingFlow(); } });
         saveProfile.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { askSaveProfile(); } });
         delProfile.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { askDeleteProfile(); } });
         refreshProfileSpinner();
@@ -481,6 +509,113 @@ public class MainActivity extends Activity {
             })
             .setNegativeButton("关闭", null)
             .show();
+    }
+
+    // ---------- Shizuku / 无线调试授权 ----------
+
+    private boolean isInstalled(String pkg) {
+        try { getPackageManager().getPackageInfo(pkg, 0); return true; } catch (Exception e) { return false; }
+    }
+
+    private void shizukuFlow() {
+        if (hasWriteSecureSettings()) { show("已获得权限，无需再次授权", true); refreshPermission(); return; }
+        if (!isInstalled(SHIZUKU_PKG)) {
+            new AlertDialog.Builder(this)
+                .setTitle("未安装 Shizuku")
+                .setMessage("Shizuku 可以通过无线调试或 root 提供服务，让本应用无需电脑即可执行授权命令。\n\n请先安装并启动 Shizuku（可在酷安或 GitHub 获取）。")
+                .setPositiveButton("打开下载页", new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        openLink("https://github.com/RikkaApps/Shizuku/releases");
+                    }
+                })
+                .setNegativeButton("关闭", null).show();
+            return;
+        }
+        if (!Shizuku.pingBinder()) {
+            new AlertDialog.Builder(this)
+                .setTitle("Shizuku 服务未运行")
+                .setMessage("请先打开 Shizuku，按提示通过「无线调试」或 root 启动服务，再回到这里点击「Shizuku 授权」。")
+                .setPositiveButton("打开 Shizuku", new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        try {
+                            Intent i = getPackageManager().getLaunchIntentForPackage(SHIZUKU_PKG);
+                            if (i != null) startActivity(i);
+                        } catch (Exception e) { show("无法打开 Shizuku", false); }
+                    }
+                })
+                .setNegativeButton("关闭", null).show();
+            return;
+        }
+        if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+            runShizukuGrant();
+        } else {
+            Shizuku.requestPermission(1);
+        }
+    }
+
+    private void runShizukuGrant() {
+        show("正在通过 Shizuku 授权…", true);
+        new Thread(new Runnable() {
+            public void run() {
+                String err = null;
+                try {
+                    java.lang.reflect.Method m = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
+                    m.setAccessible(true);
+                    ShizukuRemoteProcess proc = (ShizukuRemoteProcess) m.invoke(null,
+                        new String[]{"sh", "-c", "pm grant " + getPackageName() + " " + PERM}, null, null);
+                    proc.waitFor();
+                } catch (Throwable t) {
+                    err = t.getClass().getSimpleName();
+                }
+                final String e = err;
+                ui.post(new Runnable() {
+                    public void run() {
+                        refreshPermission();
+                        if (hasWriteSecureSettings()) show("已通过 Shizuku 完成授权", true);
+                        else show("Shizuku 授权失败" + (e == null ? "" : "：" + e), false);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void wirelessDebuggingFlow() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                startActivity(new Intent("android.settings.WIRELESS_DEBUGGING_SETTINGS"));
+                show("请在「无线调试」中开启开关，并允许配对", true);
+                return;
+            } catch (Exception ignored) { }
+            try {
+                startActivity(new Intent("android.settings.APPLICATION_DEVELOPMENT_SETTINGS"));
+                show("请找到「无线调试」并开启", true);
+            } catch (Exception e) {
+                show("无法打开无线调试设置", false);
+            }
+            return;
+        }
+        new AlertDialog.Builder(this)
+            .setTitle("无线调试（Android 11 以下）")
+            .setMessage("Android 11 以下系统没有「无线调试」开关。\n\n"
+                + "方式一：在另一台设备（手机/电脑）通过 adb 执行：\nadb tcpip 5555\n再执行：\nadb connect <本机IP>:5555\n\n"
+                + "方式二：部分电视/盒子在开发者选项里自带「网络调试 / ADB over network」开关，开启后可直接用 adb connect。\n\n"
+                + "连接成功后即可执行：\nadb shell pm grant " + getPackageName() + " " + PERM)
+            .setPositiveButton("复制 tcpip 命令", new android.content.DialogInterface.OnClickListener() {
+                public void onClick(android.content.DialogInterface d, int which) {
+                    try {
+                        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                        cm.setPrimaryClip(ClipData.newPlainText("adb", "adb tcpip 5555"));
+                        show("命令已复制：adb tcpip 5555", true);
+                    } catch (Exception e) { show("复制失败", false); }
+                }
+            })
+            .setNeutralButton("打开开发者选项", new android.content.DialogInterface.OnClickListener() {
+                public void onClick(android.content.DialogInterface d, int which) {
+                    try { startActivity(new Intent("android.settings.APPLICATION_DEVELOPMENT_SETTINGS")); }
+                    catch (Exception e) { show("无法打开开发者选项", false); }
+                }
+            })
+            .setNegativeButton("关闭", null).show();
     }
 
     // ---------- 本机 IP ----------
