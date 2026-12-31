@@ -553,8 +553,16 @@ public class MainActivity extends Activity {
     private void refreshPermission() {
         if (permText == null) return;
         boolean ok = hasWriteSecureSettings();
-        permText.setText(ok ? "已授权，可修改系统代理" : "未授权，代理无法生效");
-        permText.setTextColor(ok ? OK : ERR);
+        if (ok) {
+            permText.setText("已授权，可修改系统代理");
+            permText.setTextColor(OK);
+        } else if ("wireless".equals(sp.getString("auth_source", ""))) {
+            permText.setText("已通过无线调试 Shell 控制代理");
+            permText.setTextColor(OK);
+        } else {
+            permText.setText("未授权，代理无法生效");
+            permText.setTextColor(ERR);
+        }
         refreshAuthList();
     }
 
@@ -579,7 +587,7 @@ public class MainActivity extends Activity {
         String src = sp.getString("auth_source", "");
         boolean rootUsed = perm && "root".equals(src);
         boolean shizukuUsed = perm && "shizuku".equals(src);
-        boolean wirelessUsed = perm && "wireless".equals(src);
+        boolean wirelessUsed = "wireless".equals(src);
         boolean paired = sp.getBoolean("wdb_paired", false);
 
         // Root
@@ -591,7 +599,7 @@ public class MainActivity extends Activity {
         else if (shizukuReady()) { authRows[1].setText("○ Shizuku 已就绪，未用于授权"); authRows[1].setTextColor(MUTED); }
         else { authRows[1].setText("○ Shizuku：未运行或未授权"); authRows[1].setTextColor(MUTED); }
         // 无线调试
-        if (wirelessUsed) { authRows[2].setText("✓ 无线调试授权：已用于授权"); authRows[2].setTextColor(OK); }
+        if (wirelessUsed) { authRows[2].setText("✓ 无线调试授权：已通过 Shell 控制代理"); authRows[2].setTextColor(OK); }
         else if (paired) { authRows[2].setText("○ 无线调试已配对，未用于本次授权"); authRows[2].setTextColor(MUTED); }
         else { authRows[2].setText("○ 无线调试：未配对"); authRows[2].setTextColor(MUTED); }
         // 系统权限
