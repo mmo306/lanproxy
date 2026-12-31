@@ -41,6 +41,7 @@ import android.widget.Toast;
 
 import com.dsh.lanproxy.wdb.AdbClient;
 import com.dsh.lanproxy.wdb.AdbPairClient;
+import com.dsh.lanproxy.wdb.WdbShell;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -595,6 +596,7 @@ public class MainActivity extends Activity {
         else { authRows[2].setText("○ 无线调试：未配对"); authRows[2].setTextColor(MUTED); }
         // 系统权限
         if (perm) { authRows[3].setText("✓ 系统代理权限：已授予"); authRows[3].setTextColor(OK); }
+        else if (wirelessUsed) { authRows[3].setText("○ 系统代理权限未授予（已通过无线调试 Shell 控制代理）"); authRows[3].setTextColor(MUTED); }
         else { authRows[3].setText("○ 系统代理权限：未授予"); authRows[3].setTextColor(ERR); }
     }
 
@@ -986,7 +988,14 @@ public class MainActivity extends Activity {
                         ok = true;
                         msg = "已通过无线调试完成授权";
                     } else if (port > 0) {
-                        msg = "无线调试已连接，但授权未生效：" + out.toString();
+                        // 系统拒绝 shell 授予该权限（Android 15/16 常见），改为验证 shell 通道可直接设置代理
+                        String probe = WdbShell.exec(MainActivity.this, "settings get global http_proxy");
+                        if (probe != null) {
+                            ok = true;
+                            msg = "无线调试已连接；系统不允许 shell 授予权限，将直接通过无线调试写入系统代理设置";
+                        } else {
+                            msg = "无线调试已连接，但无法执行 shell 命令";
+                        }
                     } else {
                         msg = "未连接到无线调试（请确认无线调试已开启），可点「无线调试」重新配对或手动填写连接端口";
                     }
@@ -1031,8 +1040,16 @@ public class MainActivity extends Activity {
                         if (connectedPort > 0 && hasWriteSecureSettings()) {
                             ok = true;
                             msg = "无线调试配对并授权成功";
+                        } else if (connectedPort > 0) {
+                            String probe = WdbShell.exec(MainActivity.this, "settings get global http_proxy");
+                            if (probe != null) {
+                                ok = true;
+                                msg = "无线调试配对成功；系统不允许 shell 授予权限，将直接通过无线调试写入系统代理设置";
+                            } else {
+                                msg = "已配对，但无法执行 shell 命令";
+                            }
                         } else {
-                            msg = connectedPort > 0 ? ("已配对，但授权未生效：" + out.toString()) : "配对成功，但未找到可用的连接端口，请在无线调试页面查看端口后手动填写";
+                            msg = "配对成功，但未找到可用的连接端口，请在无线调试页面查看端口后手动填写";
                         }
                     }
                 } catch (Throwable t) {
@@ -1371,8 +1388,39 @@ public class MainActivity extends Activity {
             show("已启用代理：" + h + ":" + p, true);
             refreshStatus();
         } catch (SecurityException e) {
-            show("缺少 WRITE_SECURE_SETTINGS 权限。请用 adb 授权一次：pm grant com.dsh.lanproxy android.permission.WRITE_SECURE_SETTINGS", false);
+            shellApplyProxy(h, p);
         }
+    }
+
+    private void shellApplyProxy(final String h, final int p) {
+        show("正在通过无线调试 Shell 设置系统代理…", true);
+        new Thread(new Runnable() {
+            public void run() {
+                String cmd = "settings put global http_proxy " + h + ":" + p
+                    + "; settings put global global_http_proxy_host " + h
+                    + "; settings put global global_http_proxy_port " + p
+                    + "; settings put global global_http_proxy_exclusion_list localhost,127.0.0.1";
+                String r = WdbShell.exec(MainActivity.this, cmd);
+                final boolean ok = r != null;
+                ui.post(new Runnable() {
+                    public void run() {
+                        refreshPermission();
+                        if (ok) { markAuthSource("wireless"); show("已通过无线调试设置系统代理：" + h + ":" + p, true); }
+                        else show("缺少权限，且无线调试未连接；请先在「授权模块」完成无线调试配对", false);
+                        refreshStatus();
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void shellClearProxy() {
+        new Thread(new Runnable() {
+            public void run() {
+                WdbShell.exec(MainActivity.this, "settings put global http_proxy :0; settings delete global global_http_proxy_host; settings delete global global_http_proxy_port; settings delete global global_http_proxy_exclusion_list");
+                ui.post(new Runnable() { public void run() { refreshStatus(); } });
+            }
+        }).start();
     }
 
     private void disableProxy() {
@@ -1386,7 +1434,12 @@ public class MainActivity extends Activity {
             show("已关闭代理", true);
             refreshStatus();
         } catch (SecurityException e) {
-            show("缺少 WRITE_SECURE_SETTINGS 权限。请用 adb 授权一次：pm grant com.dsh.lanproxy android.permission.WRITE_SECURE_SETTINGS", false);
+            if (sp.getBoolean("wdb_paired", false) || "wireless".equals(sp.getString("auth_source", ""))) {
+                shellClearProxy();
+                show("已通过无线调试关闭代理", true);
+            } else {
+                show("缺少 WRITE_SECURE_SETTINGS 权限。请用 adb 授权一次：adb shell pm grant com.dsh.lanproxy android.permission.WRITE_SECURE_SETTINGS", false);
+            }
         }
     }
 

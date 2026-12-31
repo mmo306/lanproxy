@@ -67,6 +67,16 @@ public class ProxyService extends Service {
             Settings.Global.putString(getContentResolver(), "global_http_proxy_port", port);
             Settings.Global.putString(getContentResolver(), "global_http_proxy_exclusion_list", "localhost,127.0.0.1");
             sp.edit().putBoolean("enabled", true).apply();
-        } catch (SecurityException ignored) {}
+        } catch (SecurityException e) {
+            if (sp.getBoolean("wdb_paired", false) || "wireless".equals(sp.getString("auth_source", ""))) {
+                final String cmd = "settings put global http_proxy " + host + ":" + port
+                    + "; settings put global global_http_proxy_host " + host
+                    + "; settings put global global_http_proxy_port " + port
+                    + "; settings put global global_http_proxy_exclusion_list localhost,127.0.0.1";
+                new Thread(new Runnable() {
+                    public void run() { com.dsh.lanproxy.wdb.WdbShell.exec(ProxyService.this, cmd); }
+                }).start();
+            }
+        }
     }
 }

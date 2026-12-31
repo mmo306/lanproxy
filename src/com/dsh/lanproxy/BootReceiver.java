@@ -16,6 +16,15 @@ public class BootReceiver extends BroadcastReceiver {
             Settings.Global.putString(context.getContentResolver(), "global_http_proxy_host", null);
             Settings.Global.putString(context.getContentResolver(), "global_http_proxy_port", null);
             Settings.Global.putString(context.getContentResolver(), "global_http_proxy_exclusion_list", null);
-        } catch (SecurityException ignored) {}
+        } catch (SecurityException e) {
+            if (sp.getBoolean("wdb_paired", false)) {
+                final Context ctx = context;
+                new Thread(new Runnable() {
+                    public void run() {
+                        com.dsh.lanproxy.wdb.WdbShell.exec(ctx, "settings put global http_proxy :0; settings delete global global_http_proxy_host; settings delete global global_http_proxy_port; settings delete global global_http_proxy_exclusion_list");
+                    }
+                }).start();
+            }
+        }
     }
 }
