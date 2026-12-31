@@ -1,129 +1,477 @@
 package com.dsh.lanproxy;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.text.InputType;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.net.HttpURLConnection;
+import java.net.Inet4Address;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
 import java.net.Proxy;
 import java.net.Socket;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.List;
 
 public class MainActivity extends Activity {
+    private static final int BG = Color.rgb(13, 17, 23);
+    private static final int CARD = Color.rgb(22, 27, 34);
+    private static final int STROKE = Color.rgb(48, 54, 61);
+    private static final int FIELD = Color.rgb(31, 38, 48);
+    private static final int ACCENT = Color.rgb(88, 166, 255);
+    private static final int TEXT = Color.rgb(230, 237, 243);
+    private static final int MUTED = Color.rgb(139, 148, 158);
+    private static final int OK = Color.rgb(63, 185, 80);
+    private static final int ERR = Color.rgb(248, 81, 73);
+    private static final String REPO_URL = "https://github.com/mmo306/lanproxy";
+
     private EditText hostEdit, portEdit;
-    private TextView statusText, resultText;
+    private TextView ipText, statusText, resultText;
+    private Spinner spinner;
+    private ArrayAdapter<String> spinnerAdapter;
+    private final List<String[]> profiles = new ArrayList<String[]>();
+    private boolean suppressSpinner = false;
+    private int selectedProfile = -1;
+    private SharedPreferences sp;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        sp = getSharedPreferences("lanproxy", MODE_PRIVATE);
+        loadProfiles();
+        setContentView(buildUi());
+        refreshStatus();
+        detectIp();
+        if (sp.getBoolean("enabled", false)) startProxyService();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        detectIp();
+    }
+
+    private int dp(int v) {
+        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+    }
+
+    private GradientDrawable round(int fill, int radiusDp, int strokeColor) {
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.RECTANGLE);
+        g.setColor(fill);
+        g.setCornerRadius(dp(radiusDp));
+        if (strokeColor != 0) g.setStroke(dp(1), strokeColor);
+        return g;
+    }
+
+    private LinearLayout card() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(14), dp(16), dp(14));
+        box.setBackground(round(CARD, 20, STROKE));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(12);
+        box.setLayoutParams(lp);
+        return box;
+    }
+
+    private TextView title(String text, int sizeSp, int color, boolean bold) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(sizeSp);
+        tv.setTextColor(color);
+        if (bold) tv.setTypeface(Typeface.DEFAULT_BOLD);
+        return tv;
+    }
+
+    private Button button(String text, boolean primary) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextSize(15);
+        b.setTextColor(primary ? Color.WHITE : ACCENT);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setBackground(primary ? round(ACCENT, 14, 0) : round(FIELD, 14, STROKE));
+        b.setPadding(dp(12), dp(10), dp(12), dp(10));
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        return b;
+    }
+
+    private EditText field(String hint, String value, int inputType) {
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setText(value);
+        e.setTextSize(16);
+        e.setTextColor(TEXT);
+        e.setHintTextColor(MUTED);
+        e.setSingleLine(true);
+        e.setInputType(inputType);
+        e.setBackground(round(FIELD, 12, STROKE));
+        e.setPadding(dp(12), dp(12), dp(12), dp(12));
+        return e;
+    }
+
+    private View buildUi() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(BG);
+        scroll.setFillViewport(true);
+        scroll.setFitsSystemWindows(true);
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(56, 40, 56, 40);
-        root.setBackgroundColor(Color.rgb(24, 24, 24));
+        root.setPadding(dp(18), dp(18), dp(18), dp(18));
 
-        TextView title = new TextView(this);
-        title.setText("局域网代理");
-        title.setTextSize(28);
-        title.setTextColor(Color.WHITE);
-        root.addView(title);
+        root.addView(title("局域网代理", 26, TEXT, true));
+        TextView sub = title("把系统 HTTP 代理指向局域网内的代理服务器", 13, MUTED, false);
+        sub.setPadding(0, dp(4), 0, dp(16));
+        root.addView(sub);
 
-        TextView hint = new TextView(this);
-        hint.setText("填写手机的局域网 IP 和代理端口，例如 192.168.5.70 / 7890");
-        hint.setTextSize(16);
-        hint.setTextColor(Color.rgb(180, 180, 180));
-        hint.setPadding(0, 12, 0, 24);
-        root.addView(hint);
+        // 本机 IP 卡片
+        LinearLayout ipCard = card();
+        ipCard.addView(title("本机设备 IP", 14, MUTED, false));
+        LinearLayout ipRow = new LinearLayout(this);
+        ipRow.setOrientation(LinearLayout.HORIZONTAL);
+        ipRow.setGravity(Gravity.CENTER_VERTICAL);
+        ipRow.setPadding(0, dp(4), 0, 0);
+        ipText = title("检测中…", 22, ACCENT, true);
+        ipRow.addView(ipText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView redetect = title("重新检测", 14, ACCENT, true);
+        redetect.setPadding(dp(10), dp(6), dp(4), dp(6));
+        redetect.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { detectIp(); }
+        });
+        ipRow.addView(redetect);
+        ipCard.addView(ipRow);
+        TextView ipHint = title("代理服务器（如手机）需与本机处于同一局域网", 12, MUTED, false);
+        ipHint.setPadding(0, dp(2), 0, 0);
+        ipCard.addView(ipHint);
+        root.addView(ipCard);
 
-        SharedPreferences sp = getSharedPreferences("lanproxy", MODE_PRIVATE);
+        // 代理地址卡片
+        LinearLayout proxyCard = card();
+        proxyCard.addView(title("代理服务器地址", 14, MUTED, false));
+        LinearLayout inputRow = new LinearLayout(this);
+        inputRow.setOrientation(LinearLayout.HORIZONTAL);
+        inputRow.setPadding(0, dp(10), 0, 0);
+        hostEdit = field("代理 IP，例如 192.168.5.70", sp.getString("host", "192.168.5.70"), InputType.TYPE_CLASS_TEXT);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.7f);
+        hlp.rightMargin = dp(8);
+        inputRow.addView(hostEdit, hlp);
+        portEdit = field("端口", sp.getString("port", "7890"), InputType.TYPE_CLASS_NUMBER);
+        portEdit.setTextSize(16);
+        inputRow.addView(portEdit, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f));
+        proxyCard.addView(inputRow);
 
-        hostEdit = new EditText(this);
-        hostEdit.setHint("代理 IP，例如 192.168.5.70");
-        hostEdit.setSingleLine(true);
-        hostEdit.setInputType(InputType.TYPE_CLASS_TEXT);
-        hostEdit.setText(sp.getString("host", "192.168.5.70"));
-        hostEdit.setTextSize(22);
-        root.addView(hostEdit, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        row1.setPadding(0, dp(12), 0, 0);
+        Button enable = button("启用代理", true);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        blp.rightMargin = dp(8);
+        row1.addView(enable, blp);
+        Button disable = button("关闭代理", false);
+        row1.addView(disable, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        proxyCard.addView(row1);
 
-        portEdit = new EditText(this);
-        portEdit.setHint("端口，默认 7890");
-        portEdit.setSingleLine(true);
-        portEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
-        portEdit.setText(sp.getString("port", "7890"));
-        portEdit.setTextSize(22);
-        root.addView(portEdit, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        row2.setPadding(0, dp(8), 0, 0);
+        Button test = button("测试连接", false);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        tlp.rightMargin = dp(8);
+        row2.addView(test, tlp);
+        Button refresh = button("刷新状态", false);
+        row2.addView(refresh, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        proxyCard.addView(row2);
 
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(0, 24, 0, 16);
+        statusText = title("", 13, OK, false);
+        statusText.setPadding(0, dp(10), 0, 0);
+        proxyCard.addView(statusText);
 
-        Button enable = new Button(this);
-        enable.setText("启用代理");
-        enable.setTextSize(18);
-        row.addView(enable, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        resultText = title("", 13, TEXT, false);
+        resultText.setPadding(0, dp(4), 0, 0);
+        proxyCard.addView(resultText);
+        root.addView(proxyCard);
 
-        Button disable = new Button(this);
-        disable.setText("关闭代理");
-        disable.setTextSize(18);
-        row.addView(disable, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        // 配置方案卡片
+        LinearLayout profileCard = card();
+        profileCard.addView(title("配置方案", 14, MUTED, false));
+        TextView ph = title("为常用地址起个名字，换设备时直接切换，无需重新输入", 12, MUTED, false);
+        ph.setPadding(0, dp(2), 0, dp(8));
+        profileCard.addView(ph);
 
-        Button test = new Button(this);
-        test.setText("测试连接");
-        test.setTextSize(18);
-        row.addView(test, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        root.addView(row);
+        spinnerAdapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                TextView tv = (TextView) super.getView(position, convertView, parent);
+                tv.setTextSize(15);
+                tv.setTextColor(TEXT);
+                tv.setPadding(dp(12), dp(11), dp(12), dp(11));
+                return tv;
+            }
+            @Override
+            public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                TextView tv = (TextView) super.getDropDownView(position, convertView, parent);
+                tv.setTextSize(15);
+                tv.setTextColor(TEXT);
+                tv.setBackgroundColor(CARD);
+                tv.setPadding(dp(14), dp(12), dp(14), dp(12));
+                return tv;
+            }
+        };
 
-        statusText = new TextView(this);
-        statusText.setTextSize(18);
-        statusText.setTextColor(Color.rgb(130, 220, 170));
-        statusText.setPadding(0, 12, 0, 8);
-        root.addView(statusText);
+        spinner = new Spinner(this);
+        spinner.setBackground(round(FIELD, 12, STROKE));
+        spinner.setPadding(dp(4), dp(2), dp(4), dp(2));
+        spinner.setAdapter(spinnerAdapter);
+        profileCard.addView(spinner, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        resultText = new TextView(this);
-        resultText.setTextSize(18);
-        resultText.setTextColor(Color.WHITE);
-        resultText.setPadding(0, 8, 0, 0);
-        root.addView(resultText);
+        LinearLayout prow = new LinearLayout(this);
+        prow.setOrientation(LinearLayout.HORIZONTAL);
+        prow.setPadding(0, dp(10), 0, 0);
+        Button saveProfile = button("保存当前配置", false);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        plp.rightMargin = dp(8);
+        prow.addView(saveProfile, plp);
+        Button delProfile = button("删除配置", false);
+        prow.addView(delProfile, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        profileCard.addView(prow);
+        root.addView(profileCard);
 
-        Button refresh = new Button(this);
-        refresh.setText("刷新当前状态");
-        refresh.setTextSize(16);
-        root.addView(refresh, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // 底部仓库署名
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setGravity(Gravity.CENTER);
+        footer.setPadding(0, dp(14), 0, dp(8));
+        footer.addView(title("我的仓库", 13, MUTED, false));
+        TextView jump = title("跳转", 13, ACCENT, true);
+        jump.setPadding(dp(8), dp(4), dp(4), dp(4));
+        jump.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(REPO_URL)));
+                } catch (Exception e) {
+                    show("无法打开链接：" + REPO_URL, false);
+                }
+            }
+        });
+        footer.addView(jump);
+        root.addView(footer);
+
+        scroll.addView(root);
+        spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (suppressSpinner) return;
+                applyProfile(position);
+            }
+            public void onNothingSelected(AdapterView<?> parent) { }
+        });
 
         enable.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { enableProxy(); } });
         disable.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { disableProxy(); } });
         test.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { testProxy(); } });
         refresh.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { refreshStatus(); } });
-
-        setContentView(root);
-        refreshStatus();
-        if (getSharedPreferences("lanproxy", MODE_PRIVATE).getBoolean("enabled", false)) startProxyService();
+        saveProfile.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { askSaveProfile(); } });
+        delProfile.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { askDeleteProfile(); } });
+        refreshProfileSpinner();
+        return scroll;
     }
 
+    // ---------- 本机 IP ----------
+
+    private void detectIp() {
+        String ip = null;
+        int bestScore = 99;
+        try {
+            Enumeration<NetworkInterface> ifs = NetworkInterface.getNetworkInterfaces();
+            while (ifs != null && ifs.hasMoreElements()) {
+                NetworkInterface ni = ifs.nextElement();
+                if (!ni.isUp() || ni.isLoopback()) continue;
+                String n = ni.getName() == null ? "" : ni.getName().toLowerCase();
+                int score = 2;
+                if (n.startsWith("wlan") || n.startsWith("swlan") || n.startsWith("ap")) score = 0;
+                else if (n.startsWith("eth") || n.startsWith("rndis") || n.startsWith("usb")) score = 1;
+                Enumeration<InetAddress> addrs = ni.getInetAddresses();
+                while (addrs.hasMoreElements()) {
+                    InetAddress a = addrs.nextElement();
+                    if (!(a instanceof Inet4Address) || a.isLoopbackAddress() || !a.isSiteLocalAddress()) continue;
+                    if (score < bestScore) {
+                        bestScore = score;
+                        ip = a.getHostAddress();
+                    }
+                }
+            }
+        } catch (Exception ignored) { }
+        ipText.setText(ip == null ? "未检测到局域网 IP" : ip);
+    }
+
+    // ---------- 配置方案 ----------
+
+    private void loadProfiles() {
+        profiles.clear();
+        String raw = sp.getString("profiles", "");
+        if (raw.length() == 0) return;
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                profiles.add(new String[]{o.optString("name"), o.optString("host"), o.optString("port")});
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private void persistProfiles() {
+        try {
+            JSONArray arr = new JSONArray();
+            for (String[] p : profiles) {
+                JSONObject o = new JSONObject();
+                o.put("name", p[0]);
+                o.put("host", p[1]);
+                o.put("port", p[2]);
+                arr.put(o);
+            }
+            sp.edit().putString("profiles", arr.toString()).apply();
+        } catch (Exception ignored) { }
+    }
+
+    private void refreshProfileSpinner() {
+        suppressSpinner = true;
+        spinnerAdapter.clear();
+        for (String[] p : profiles) spinnerAdapter.add(p[0] + "  ·  " + p[1] + ":" + p[2]);
+        spinnerAdapter.notifyDataSetChanged();
+        String last = sp.getString("last_profile", "");
+        selectedProfile = -1;
+        for (int i = 0; i < profiles.size(); i++) {
+            if (profiles.get(i)[0].equals(last)) { selectedProfile = i; break; }
+        }
+        if (profiles.isEmpty()) {
+            selectedProfile = -1;
+        } else if (selectedProfile < 0) {
+            selectedProfile = 0;
+        }
+        if (selectedProfile >= 0) spinner.setSelection(selectedProfile);
+        suppressSpinner = false;
+    }
+
+    private void applyProfile(int position) {
+        if (position < 0 || position >= profiles.size()) return;
+        selectedProfile = position;
+        String[] p = profiles.get(position);
+        hostEdit.setText(p[1]);
+        portEdit.setText(p[2]);
+        sp.edit().putString("host", p[1]).putString("port", p[2]).putString("last_profile", p[0]).apply();
+        if (sp.getBoolean("enabled", false)) startProxyService();
+        refreshStatus();
+        show("已切换到配置：" + p[0], true);
+    }
+
+    private void askSaveProfile() {
+        final String h = host();
+        final int p = port();
+        if (h.length() == 0 || p < 1 || p > 65535) {
+            show("IP 或端口不正确", false);
+            return;
+        }
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("配置名称，例如：家里电视");
+        String last = sp.getString("last_profile", "");
+        input.setText(last.length() > 0 ? last : h + ":" + p);
+        input.setSelectAllOnFocus(true);
+        input.setPadding(dp(20), dp(12), dp(20), dp(12));
+
+        new AlertDialog.Builder(this)
+            .setTitle("保存配置")
+            .setMessage("为 " + h + ":" + p + " 起个名字")
+            .setView(input)
+            .setPositiveButton("保存", new android.content.DialogInterface.OnClickListener() {
+                public void onClick(android.content.DialogInterface d, int which) {
+                    String name = input.getText().toString().trim();
+                    if (name.length() == 0) { show("配置名称不能为空", false); return; }
+                    boolean updated = false;
+                    for (String[] item : profiles) {
+                        if (item[0].equals(name)) {
+                            item[1] = h;
+                            item[2] = String.valueOf(p);
+                            updated = true;
+                            break;
+                        }
+                    }
+                    if (!updated) profiles.add(new String[]{name, h, String.valueOf(p)});
+                    sp.edit().putString("last_profile", name).apply();
+                    persistProfiles();
+                    refreshProfileSpinner();
+                    show(updated ? "已更新配置：" + name : "已保存配置：" + name, true);
+                }
+            })
+            .setNegativeButton("取消", null)
+            .show();
+    }
+
+    private void askDeleteProfile() {
+        if (profiles.isEmpty()) { show("还没有已保存的配置", false); return; }
+        if (selectedProfile < 0 || selectedProfile >= profiles.size()) selectedProfile = 0;
+        final int idx = selectedProfile;
+        final String name = profiles.get(idx)[0];
+        new AlertDialog.Builder(this)
+            .setTitle("删除配置")
+            .setMessage("确定删除「" + name + "」吗？")
+            .setPositiveButton("删除", new android.content.DialogInterface.OnClickListener() {
+                public void onClick(android.content.DialogInterface d, int which) {
+                    profiles.remove(idx);
+                    sp.edit().remove("last_profile").apply();
+                    persistProfiles();
+                    refreshProfileSpinner();
+                    show("已删除配置：" + name, true);
+                }
+            })
+            .setNegativeButton("取消", null)
+            .show();
+    }
+
+    // ---------- 代理操作（原有逻辑） ----------
+
     private String host() { return hostEdit.getText().toString().trim(); }
+
     private int port() {
         try { return Integer.parseInt(portEdit.getText().toString().trim()); }
         catch (Exception e) { return -1; }
     }
 
     private void save() {
-        getSharedPreferences("lanproxy", MODE_PRIVATE).edit()
-            .putString("host", host()).putString("port", String.valueOf(port())).apply();
+        sp.edit().putString("host", host()).putString("port", String.valueOf(port())).apply();
     }
 
     private void enableProxy() {
@@ -134,7 +482,7 @@ public class MainActivity extends Activity {
             return;
         }
         save();
-        getSharedPreferences("lanproxy", MODE_PRIVATE).edit().putBoolean("enabled", true).apply();
+        sp.edit().putBoolean("enabled", true).apply();
         try {
             Settings.Global.putString(getContentResolver(), "http_proxy", h + ":" + p);
             Settings.Global.putString(getContentResolver(), "global_http_proxy_host", h);
@@ -149,7 +497,7 @@ public class MainActivity extends Activity {
     }
 
     private void disableProxy() {
-        getSharedPreferences("lanproxy", MODE_PRIVATE).edit().putBoolean("enabled", false).apply();
+        sp.edit().putBoolean("enabled", false).apply();
         stopService(new Intent(this, ProxyService.class));
         try {
             Settings.Global.putString(getContentResolver(), "http_proxy", ":0");
@@ -174,7 +522,9 @@ public class MainActivity extends Activity {
 
     private void refreshStatus() {
         String p = Settings.Global.getString(getContentResolver(), "http_proxy");
-        statusText.setText("当前 http_proxy: " + (p == null ? "未设置" : p));
+        boolean on = p != null && !p.equals(":0") && p.length() > 0;
+        statusText.setText("当前状态：" + (on ? "已启用  " + p : "未启用"));
+        statusText.setTextColor(on ? OK : MUTED);
     }
 
     private void testProxy() {
@@ -209,7 +559,7 @@ public class MainActivity extends Activity {
                     msg = "连接失败：" + e.getClass().getSimpleName();
                 }
                 final String out = msg;
-                ui.post(new Runnable() { public void run() { resultText.setText(out); } });
+                ui.post(new Runnable() { public void run() { resultText.setText(out); resultText.setTextColor(TEXT); } });
             }
         }).start();
     }
@@ -217,6 +567,6 @@ public class MainActivity extends Activity {
     private void show(String s, boolean ok) {
         Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
         resultText.setText(s);
-        resultText.setTextColor(ok ? Color.rgb(130, 220, 170) : Color.rgb(255, 140, 120));
+        resultText.setTextColor(ok ? OK : ERR);
     }
 }

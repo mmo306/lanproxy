@@ -5,8 +5,8 @@
 主要用于 **Android TV / 电视盒子** 这类不方便安装代理客户端、应用里也没有代理设置的设备：在手机（或电脑）上开启一个监听局域网地址的 HTTP 代理，再让电视通过本应用把系统流量交给手机上的代理转发，从而解决电视端部分应用直连不畅的问题。
 
 - 包名：`com.dsh.lanproxy`
-- 版本：1.2（versionCode 3）
-- 安装包：[`apk/lanproxy-1.2.apk`](apk/lanproxy-1.2.apk)（约 19 KB）
+- 版本：1.3（versionCode 4）
+- 安装包：[`apk/lanproxy-1.3.apk`](apk/lanproxy-1.3.apk)（约 25 KB）
 
 > 本应用**本身不是代理服务器，也不转发流量**，它只负责修改/维持 Android 的系统代理设置。真正的代理（如 Clash、v2rayNG、Squid 等局域网 HTTP 代理）需要另行在手机或其他设备上运行。
 
@@ -35,6 +35,11 @@
 
 ## 具体功能
 
+0. **界面与配置（v1.3 新增）**
+   - 深色圆角卡片式界面，适配小屏电视/手机；
+   - **本机设备 IP 自动检测**：进入页面自动识别当前局域网 IPv4（优先 wlan/eth），可点「重新检测」；
+   - **配置方案保存与切换**：可把当前 IP、端口保存为自定义名称（如「家里电视」），之后在配置下拉框里一键切换；同名保存会更新该配置，支持删除，切换时若代理已启用会立即按新地址生效；
+   - 页面底部「我的仓库」署名区，点击「跳转」打开项目地址 `https://github.com/mmo306/lanproxy`。
 1. **启用代理**
    - 校验 IP 与端口（1–65535），保存到 SharedPreferences；
    - 写入系统设置：`http_proxy`、`global_http_proxy_host`、`global_http_proxy_port`；
@@ -103,7 +108,8 @@ adb shell pm grant com.dsh.lanproxy android.permission.WRITE_SECURE_SETTINGS
 │   ├── MainActivity.java    # 界面、代理启用/关闭/测试/状态
 │   ├── ProxyService.java    # 前台保活服务，每 30 秒重写代理设置
 │   └── BootReceiver.java    # 开机清理代理
-└── apk/lanproxy-1.2.apk     # 已签名安装包
+└── apk/lanproxy-1.3.apk     # 已签名安装包（最新）
+apk/lanproxy-1.2.apk     # 上一版
 ```
 
 源码为纯 Java（Android SDK API 23 编译，无第三方依赖），可直接用 Android SDK build-tools（`aapt2` + `javac` + `d8` + `zipalign` + `apksigner`）构建。
