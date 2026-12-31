@@ -5,8 +5,8 @@
 主要用于 **Android TV / 电视盒子** 这类不方便安装代理客户端、应用里也没有代理设置的设备：在手机（或电脑）上开启一个监听局域网地址的 HTTP 代理，再让电视通过本应用把系统流量交给手机上的代理转发，从而解决电视端部分应用直连不畅的问题。
 
 - 包名：`com.dsh.lanproxy`
-- 版本：2.0（versionCode 11）
-- 安装包：[`apk/lanproxy-2.0.apk`](apk/lanproxy-2.0.apk)（约 3.7 MB，含 Conscrypt 库）
+- 版本：2.1（versionCode 13）
+- 安装包：[`apk/lanproxy-2.1.apk`](apk/lanproxy-2.1.apk)（约 3.7 MB，含 Conscrypt 库）
 
 > 本应用**本身不是代理服务器，也不转发流量**，它只负责修改/维持 Android 的系统代理设置。真正的代理（如 Clash、v2rayNG、Squid 等局域网 HTTP 代理）需要另行在手机或其他设备上运行。
 
@@ -37,7 +37,10 @@
 
 ## 具体功能
 
-0. **局域网设备扫描 + 授权教程（v2.0）**
+0. **检查更新 + 关于模块（v2.1）**
+   - 启动自动请求 GitHub 最新 Release，有新版弹窗显示发行页简介；左下「不再提醒」（记住该版本）、右下「取消 / 更新」；点「更新」应用内下载 APK（进度条）并拉起系统安装器；
+   - 底部作者/仓库/酷安/版本与「检查更新」按钮合并进「关于」独立模块，默认收起，位于页面最底部。
+1. **局域网设备扫描 + 授权教程（v2.0）**
    - 本机 IP 卡片新增「扫描局域网设备」：并发 ping 同网段 + 读取 ARP 缓存，反查主机名；弹窗列出设备名称、IP、MAC，点击 IP 即可复制；
    - 授权模块内「一键授权」按钮上方新增小字下划线的「授权教程 ▾」，点击展开/收起二级教程，说明 Root / 无线调试 / Shizuku / ADB 四种授权方式。
 1. **无线调试配对简化 + 可折叠授权模块（v1.9）**
@@ -134,7 +137,8 @@ adb shell pm grant com.dsh.lanproxy android.permission.WRITE_SECURE_SETTINGS
 │   ├── MainActivity.java    # 界面、代理启用/关闭/测试/状态
 │   ├── ProxyService.java    # 前台保活服务，每 30 秒重写代理设置
 │   └── BootReceiver.java    # 开机清理代理
-└── apk/lanproxy-2.0.apk     # 已签名安装包（最新）
+└── apk/lanproxy-2.1.apk     # 已签名安装包（最新）
+apk/lanproxy-2.0.apk     # 历史版本
 apk/lanproxy-1.9.apk     # 历史版本
 apk/lanproxy-1.8.apk     # 历史版本
 apk/lanproxy-1.6.apk     # 历史版本

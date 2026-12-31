@@ -1,6 +1,7 @@
 package com.dsh.lanproxy;
 
 import android.app.Activity;
+import android.app.ProgressDialog;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.ClipData;
@@ -50,6 +51,8 @@ import rikka.shizuku.Shizuku;
 import rikka.shizuku.ShizukuRemoteProcess;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -80,6 +83,7 @@ public class MainActivity extends Activity {
     private static final int OK = Color.rgb(63, 185, 80);
     private static final int ERR = Color.rgb(248, 81, 73);
     private static final String REPO_URL = "https://github.com/mmo306/lanproxy";
+    private static final String UPDATE_API = "https://api.github.com/repos/mmo306/lanproxy/releases/latest";
     private static final String SHIZUKU_PKG = "moe.shizuku.privileged.api";
     private static final String COOLAPK_URL = "https://www.coolapk.com/u/32880053";
     private static final String AUTHOR = "@维西小e";
@@ -92,6 +96,7 @@ public class MainActivity extends Activity {
     private TextView ipText, statusText, resultText, permText, scanStatus;
     private TextView[] authRows;
     private TextView lanCacheLink;
+    private ProgressDialog updateProgress;
     private LinearLayout authContent;
     private TextView authToggle;
     private Spinner spinner;
@@ -122,6 +127,7 @@ public class MainActivity extends Activity {
         refreshPermission();
         detectIp();
         updateLanCacheLink(loadCachedDevices().size());
+        checkUpdate(false);
         if (sp.getBoolean("enabled", false)) startProxyService();
     }
 
@@ -536,13 +542,45 @@ public class MainActivity extends Activity {
         profileCard.addView(prow);
         root.addView(profileCard);
 
-        // 底部作者与链接信息
-        LinearLayout footer = new LinearLayout(this);
-        footer.setOrientation(LinearLayout.VERTICAL);
-        footer.setGravity(Gravity.CENTER);
-        footer.setPadding(0, dp(14), 0, dp(8));
+        // 关于模块（独立卡片，默认收起，放最底部；含检查更新与作者/仓库/酷安/版本）
+        LinearLayout aboutCard = card();
+        LinearLayout aboutHeader = new LinearLayout(this);
+        aboutHeader.setOrientation(LinearLayout.HORIZONTAL);
+        aboutHeader.setGravity(Gravity.CENTER_VERTICAL);
+        aboutHeader.setPadding(0, dp(2), 0, dp(2));
+        LinearLayout aboutTitleBox = new LinearLayout(this);
+        aboutTitleBox.setOrientation(LinearLayout.VERTICAL);
+        aboutTitleBox.addView(title("关于", 16, TEXT, true));
+        String ver = "2.1";
+        try {
+            ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignored) { }
+        TextView aboutSub = title("版本 v" + ver, 12, MUTED, false);
+        aboutSub.setPadding(0, dp(2), 0, 0);
+        aboutTitleBox.addView(aboutSub);
+        aboutHeader.addView(aboutTitleBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        final TextView aboutToggle = title("展开 ▾", 14, ACCENT, true);
+        aboutToggle.setPadding(dp(8), dp(6), dp(4), dp(6));
+        aboutHeader.addView(aboutToggle);
+        aboutHeader.setBackground(clickableBg(Color.TRANSPARENT, 12, 0, Color.argb(40, 88, 166, 255)));
+        attachPress(aboutHeader);
+        aboutCard.addView(aboutHeader);
 
-        footer.addView(title("作者  " + AUTHOR, 13, MUTED, false));
+        final LinearLayout aboutContent = new LinearLayout(this);
+        aboutContent.setOrientation(LinearLayout.VERTICAL);
+        aboutContent.setGravity(Gravity.CENTER_HORIZONTAL);
+        aboutContent.setPadding(0, dp(10), 0, dp(4));
+
+        Button checkUpdateBtn = button("检查更新", false);
+        checkUpdateBtn.setTextSize(14);
+        checkUpdateBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { checkUpdate(true); }
+        });
+        aboutContent.addView(checkUpdateBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView authorTv = title("作者  " + AUTHOR, 13, MUTED, false);
+        authorTv.setPadding(0, dp(12), 0, 0);
+        aboutContent.addView(authorTv);
 
         LinearLayout repoRow = new LinearLayout(this);
         repoRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -553,7 +591,7 @@ public class MainActivity extends Activity {
             public void onClick(View v) { openLink(REPO_URL); }
         });
         repoRow.addView(repoLink);
-        footer.addView(repoRow);
+        aboutContent.addView(repoRow);
 
         LinearLayout coolRow = new LinearLayout(this);
         coolRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -564,16 +602,25 @@ public class MainActivity extends Activity {
             public void onClick(View v) { openLink(COOLAPK_URL); }
         });
         coolRow.addView(coolLink);
-        footer.addView(coolRow);
+        aboutContent.addView(coolRow);
 
-        String ver = "2.0";
-        try {
-            ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-        } catch (Exception ignored) { }
         TextView verText = title("版本 v" + ver, 12, MUTED, false);
         verText.setPadding(0, dp(6), 0, 0);
-        footer.addView(verText);
-        root.addView(footer);
+        aboutContent.addView(verText);
+
+        aboutCard.addView(aboutContent);
+        boolean aboutExpanded = sp.getBoolean("about_expanded", false);
+        aboutContent.setVisibility(aboutExpanded ? View.VISIBLE : View.GONE);
+        aboutToggle.setText(aboutExpanded ? "收起 ▴" : "展开 ▾");
+        aboutHeader.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                boolean show = aboutContent.getVisibility() != View.VISIBLE;
+                aboutContent.setVisibility(show ? View.VISIBLE : View.GONE);
+                aboutToggle.setText(show ? "收起 ▴" : "展开 ▾");
+                sp.edit().putBoolean("about_expanded", show).apply();
+            }
+        });
+        root.addView(aboutCard);
 
         scroll.addView(root);
         spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
@@ -1132,6 +1179,184 @@ public class MainActivity extends Activity {
                 });
             }
         }).start();
+    }
+
+    // ---------- 检查更新 ----------
+
+    private int versionCodeOf(String tag) {
+        try {
+            String t = tag == null ? "" : tag.trim();
+            if (t.startsWith("v") || t.startsWith("V")) t = t.substring(1);
+            String[] p = t.split("\\.");
+            return Integer.parseInt(p[0]) * 10000 + (p.length > 1 ? Integer.parseInt(p[1]) * 100 : 0);
+        } catch (Throwable e) { return 0; }
+    }
+
+    private int currentVersionCode() {
+        try {
+            String v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            int c = versionCodeOf(v);
+            return c > 0 ? c : 0;
+        } catch (Throwable e) { return 0; }
+    }
+
+    private void checkUpdate(final boolean manual) {
+        if (manual) show("正在检查更新…", true);
+        new Thread(new Runnable() {
+            public void run() {
+                String tag = null, body = null, apkUrl = null;
+                try {
+                    HttpURLConnection c = (HttpURLConnection) new URL(UPDATE_API).openConnection();
+                    c.setConnectTimeout(8000);
+                    c.setReadTimeout(8000);
+                    c.setRequestProperty("Accept", "application/vnd.github+json");
+                    c.setRequestProperty("User-Agent", "lanproxy-android");
+                    if (c.getResponseCode() == 200) {
+                        InputStream in = c.getInputStream();
+                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                        byte[] buf = new byte[4096]; int n;
+                        while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                        in.close();
+                        JSONObject o = new JSONObject(new String(bos.toByteArray(), "UTF-8"));
+                        tag = o.optString("tag_name", "");
+                        body = o.optString("body", "");
+                        JSONArray assets = o.optJSONArray("assets");
+                        if (assets != null) {
+                            for (int i = 0; i < assets.length(); i++) {
+                                JSONObject a = assets.getJSONObject(i);
+                                String nm = a.optString("name", "");
+                                if (nm.endsWith(".apk")) { apkUrl = a.optString("browser_download_url", ""); break; }
+                            }
+                        }
+                    }
+                    c.disconnect();
+                } catch (Throwable ignored) { }
+                final String ftag = tag, fbody = body, furl = apkUrl;
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (ftag == null || ftag.length() == 0) {
+                            if (manual) show("检查更新失败，请检查网络后重试", false);
+                            return;
+                        }
+                        int latest = versionCodeOf(ftag);
+                        int cur = currentVersionCode();
+                        if (latest <= cur) {
+                            if (manual) show("已是最新版本 v" + currentVersionName(), true);
+                            return;
+                        }
+                        String skipped = sp.getString("skip_update_tag", "");
+                        if (!manual && ftag.equals(skipped)) return;
+                        if (furl == null || furl.length() == 0) {
+                            if (manual) show("最新版本未找到 APK 下载链接", false);
+                            return;
+                        }
+                        showUpdateDialog(ftag, fbody, furl);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private String currentVersionName() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (Throwable t) { return "?"; }
+    }
+
+    private void showUpdateDialog(final String tag, String body, final String apkUrl) {
+        String msg = body == null ? "" : body.trim();
+        if (msg.length() == 0) msg = "发布页未填写更新说明。";
+        new AlertDialog.Builder(this)
+            .setTitle("发现新版本 " + tag)
+            .setMessage(msg)
+            .setNeutralButton("不再提醒", new android.content.DialogInterface.OnClickListener() {
+                public void onClick(android.content.DialogInterface d, int which) {
+                    sp.edit().putString("skip_update_tag", tag).apply();
+                    show("已设置不再提醒该版本", true);
+                }
+            })
+            .setNegativeButton("取消", null)
+            .setPositiveButton("更新", new android.content.DialogInterface.OnClickListener() {
+                public void onClick(android.content.DialogInterface d, int which) { startDownloadApk(apkUrl); }
+            })
+            .show();
+    }
+
+    private void startDownloadApk(final String url) {
+        updateProgress = new ProgressDialog(this);
+        updateProgress.setTitle("正在下载更新");
+        updateProgress.setMessage("准备下载…");
+        updateProgress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
+        updateProgress.setMax(100);
+        updateProgress.setCancelable(false);
+        updateProgress.show();
+        new Thread(new Runnable() {
+            public void run() {
+                File out = null;
+                String err = null;
+                try {
+                    File dir = getExternalFilesDir("apk");
+                    if (dir == null) dir = getFilesDir();
+                    dir.mkdirs();
+                    out = new File(dir, "lanproxy-update.apk");
+                    HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                    c.setConnectTimeout(10000);
+                    c.setReadTimeout(30000);
+                    c.setInstanceFollowRedirects(true);
+                    c.setRequestProperty("User-Agent", "lanproxy-android");
+                    int code = c.getResponseCode();
+                    if (code != 200) throw new java.io.IOException("HTTP " + code);
+                    long total = c.getContentLength();
+                    InputStream in = c.getInputStream();
+                    FileOutputStream fos = new FileOutputStream(out);
+                    byte[] buf = new byte[8192];
+                    long done = 0; int n; long last = 0;
+                    while ((n = in.read(buf)) > 0) {
+                        fos.write(buf, 0, n);
+                        done += n;
+                        long now = System.currentTimeMillis();
+                        if (now - last > 200) {
+                            last = now;
+                            final int pct = total > 0 ? (int) (done * 100 / total) : -1;
+                            final long doneKb = done / 1024;
+                            ui.post(new Runnable() { public void run() {
+                                if (updateProgress != null && updateProgress.isShowing()) {
+                                    if (pct >= 0) updateProgress.setProgress(pct);
+                                    updateProgress.setMessage("已下载 " + (pct >= 0 ? pct + "%" : doneKb + " KB"));
+                                }
+                            }});
+                        }
+                    }
+                    fos.flush(); fos.close(); in.close(); c.disconnect();
+                } catch (Throwable t) {
+                    err = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+                }
+                final File fout = out;
+                final String ferr = err;
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (updateProgress != null && updateProgress.isShowing()) { try { updateProgress.dismiss(); } catch (Throwable ignored) { } }
+                        if (ferr != null || fout == null || fout.length() == 0) {
+                            show("下载失败：" + (ferr == null ? "文件为空" : ferr), false);
+                            return;
+                        }
+                        show("下载完成，正在打开安装器…", true);
+                        installApk(fout);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void installApk(File f) {
+        try {
+            Uri uri = Uri.parse("content://" + UpdateProvider.AUTHORITY + "/apk");
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri, "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Throwable t) {
+            show("无法打开安装器：" + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()), false);
+        }
     }
 
     // ---------- 本机 IP ----------
