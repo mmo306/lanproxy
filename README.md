@@ -5,8 +5,8 @@
 主要用于 **Android TV / 电视盒子** 这类不方便安装代理客户端、应用里也没有代理设置的设备：在手机（或电脑）上开启一个监听局域网地址的 HTTP 代理，再让电视通过本应用把系统流量交给手机上的代理转发，从而解决电视端部分应用直连不畅的问题。
 
 - 包名：`com.dsh.lanproxy`
-- 版本：1.4（versionCode 5）
-- 安装包：[`apk/lanproxy-1.4.apk`](apk/lanproxy-1.4.apk)（约 74 KB）
+- 版本：1.5（versionCode 6）
+- 安装包：[`apk/lanproxy-1.5.apk`](apk/lanproxy-1.5.apk)（约 76 KB）
 
 > 本应用**本身不是代理服务器，也不转发流量**，它只负责修改/维持 Android 的系统代理设置。真正的代理（如 Clash、v2rayNG、Squid 等局域网 HTTP 代理）需要另行在手机或其他设备上运行。
 
@@ -37,7 +37,11 @@
 
 ## 具体功能
 
-0. **界面与版本（v1.4 更新）**
+0. **权限卡片与一键授权（v1.5 新增）**
+   - 首页显示 `WRITE_SECURE_SETTINGS` 授权状态（已授权/未授权）；
+   - 点击「一键授权」：已 root 设备会自动尝试 `su -c pm grant`；未 root 时弹出 ADB 命令，可一键复制命令或直接打开开发者选项；
+   - 说明：该权限为系统签名级权限，普通应用无法弹窗申请，纯 App 内单按钮无法绕过 ADB/root 完成授权。
+1. **界面与版本（v1.4）**
    - 新增圆角蓝色无线信号风格应用图标，页面顶部同步显示图标；
    - 按钮、链接、重新检测等控件加入涟漪 + 按压缩放反馈；
    - 软件底部显示：作者 `@维西小e`、仓库链接 `@delay no more(mmo306)`、酷安主页链接 `@广东人过冬靠的是一身正气`（→ https://www.coolapk.com/u/32880053）、当前版本号；
@@ -115,7 +119,8 @@ adb shell pm grant com.dsh.lanproxy android.permission.WRITE_SECURE_SETTINGS
 │   ├── MainActivity.java    # 界面、代理启用/关闭/测试/状态
 │   ├── ProxyService.java    # 前台保活服务，每 30 秒重写代理设置
 │   └── BootReceiver.java    # 开机清理代理
-└── apk/lanproxy-1.4.apk     # 已签名安装包（最新）
+└── apk/lanproxy-1.5.apk     # 已签名安装包（最新）
+apk/lanproxy-1.4.apk     # 历史版本
 apk/lanproxy-1.3.apk     # 历史版本
 apk/lanproxy-1.2.apk     # 上一版
 ```

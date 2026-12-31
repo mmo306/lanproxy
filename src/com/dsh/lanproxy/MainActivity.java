@@ -3,7 +3,10 @@ package com.dsh.lanproxy;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -16,6 +19,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Build;
 import android.provider.Settings;
 import android.text.InputType;
 import android.util.TypedValue;
@@ -62,10 +66,11 @@ public class MainActivity extends Activity {
     private static final String COOLAPK_URL = "https://www.coolapk.com/u/32880053";
     private static final String AUTHOR = "@维西小e";
     private static final String REPO_LABEL = "@delay no more(mmo306)";
+    private static final String PERM = android.Manifest.permission.WRITE_SECURE_SETTINGS;
     private static final String COOLAPK_LABEL = "@广东人过冬靠的是一身正气";
 
     private EditText hostEdit, portEdit;
-    private TextView ipText, statusText, resultText;
+    private TextView ipText, statusText, resultText, permText;
     private Spinner spinner;
     private ArrayAdapter<String> spinnerAdapter;
     private final List<String[]> profiles = new ArrayList<String[]>();
@@ -81,6 +86,7 @@ public class MainActivity extends Activity {
         loadProfiles();
         setContentView(buildUi());
         refreshStatus();
+        refreshPermission();
         detectIp();
         if (sp.getBoolean("enabled", false)) startProxyService();
     }
@@ -89,6 +95,8 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         detectIp();
+        refreshPermission();
+        refreshStatus();
     }
 
     private int dp(int v) {
@@ -247,6 +255,24 @@ public class MainActivity extends Activity {
         ipCard.addView(ipHint);
         root.addView(ipCard);
 
+        // 权限卡片
+        LinearLayout permCard = card();
+        permCard.addView(title("系统代理权限", 14, MUTED, false));
+        LinearLayout permRow = new LinearLayout(this);
+        permRow.setOrientation(LinearLayout.HORIZONTAL);
+        permRow.setGravity(Gravity.CENTER_VERTICAL);
+        permRow.setPadding(0, dp(6), 0, 0);
+        permText = title("", 16, ERR, true);
+        permRow.addView(permText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button grant = button("一键授权", false);
+        grant.setPadding(dp(14), dp(8), dp(14), dp(8));
+        permRow.addView(grant);
+        permCard.addView(permRow);
+        TextView permHint = title("该权限只能由 ADB/root 授予，点击「一键授权」可尝试 root 或复制命令", 12, MUTED, false);
+        permHint.setPadding(0, dp(4), 0, 0);
+        permCard.addView(permHint);
+        root.addView(permCard);
+
         // 代理地址卡片
         LinearLayout proxyCard = card();
         proxyCard.addView(title("代理服务器地址", 14, MUTED, false));
@@ -368,7 +394,7 @@ public class MainActivity extends Activity {
         coolRow.addView(coolLink);
         footer.addView(coolRow);
 
-        String ver = "1.4";
+        String ver = "1.5";
         try {
             ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception ignored) { }
@@ -390,10 +416,71 @@ public class MainActivity extends Activity {
         disable.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { disableProxy(); } });
         test.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { testProxy(); } });
         refresh.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { refreshStatus(); } });
+        grant.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { grantPermissionFlow(); } });
         saveProfile.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { askSaveProfile(); } });
         delProfile.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { askDeleteProfile(); } });
         refreshProfileSpinner();
         return scroll;
+    }
+
+    // ---------- 系统代理权限 ----------
+
+    private boolean hasWriteSecureSettings() {
+        if (Build.VERSION.SDK_INT >= 23) {
+            return checkSelfPermission(PERM) == PackageManager.PERMISSION_GRANTED;
+        }
+        return true;
+    }
+
+    private void refreshPermission() {
+        if (permText == null) return;
+        boolean ok = hasWriteSecureSettings();
+        permText.setText(ok ? "已授权，可修改系统代理" : "未授权，代理无法生效");
+        permText.setTextColor(ok ? OK : ERR);
+    }
+
+    private void grantPermissionFlow() {
+        if (hasWriteSecureSettings()) {
+            show("已获得 WRITE_SECURE_SETTINGS 权限", true);
+            refreshPermission();
+            return;
+        }
+        // 1) 已 root 设备：尝试直接 su 授权
+        boolean rooted = false;
+        try {
+            Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", "pm grant " + getPackageName() + " " + PERM});
+            rooted = p.waitFor() == 0;
+        } catch (Exception ignored) { }
+        if (rooted && hasWriteSecureSettings()) {
+            refreshPermission();
+            show("已通过 root 完成授权", true);
+            return;
+        }
+        String cmd = "adb shell pm grant " + getPackageName() + " " + PERM;
+        String localCmd = "pm grant " + getPackageName() + " " + PERM;
+        new AlertDialog.Builder(this)
+            .setTitle("需要 ADB 授权")
+            .setMessage("WRITE_SECURE_SETTINGS 是系统签名级权限，普通应用无法弹窗申请。\n\n"
+                + "方式一：在另一台设备（手机/电脑）执行：\n" + cmd + "\n\n"
+                + "方式二：已 root 的设备直接执行：\n" + localCmd + "\n\n"
+                + "电视/盒子可先在开发者选项开启「网络调试 / ADB 调试」，再在同一局域网用 adb connect <电视IP>:5555 后执行。")
+            .setPositiveButton("复制命令", new android.content.DialogInterface.OnClickListener() {
+                public void onClick(android.content.DialogInterface d, int which) {
+                    try {
+                        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                        cm.setPrimaryClip(ClipData.newPlainText("adb grant", "adb shell pm grant " + getPackageName() + " " + PERM));
+                        show("命令已复制", true);
+                    } catch (Exception e) { show("复制失败", false); }
+                }
+            })
+            .setNeutralButton("打开开发者选项", new android.content.DialogInterface.OnClickListener() {
+                public void onClick(android.content.DialogInterface d, int which) {
+                    try { startActivity(new Intent("android.settings.APPLICATION_DEVELOPMENT_SETTINGS")); }
+                    catch (Exception e) { show("无法打开开发者选项", false); }
+                }
+            })
+            .setNegativeButton("关闭", null)
+            .show();
     }
 
     // ---------- 本机 IP ----------
