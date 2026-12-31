@@ -1,6 +1,7 @@
 package com.dsh.lanproxy;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.app.ProgressDialog;
 import android.app.AlertDialog;
 import android.content.Context;
@@ -13,6 +14,7 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
@@ -35,6 +37,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
@@ -52,6 +55,7 @@ import rikka.shizuku.ShizukuRemoteProcess;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import android.view.Window;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.DatagramPacket;
@@ -97,6 +101,9 @@ public class MainActivity extends Activity {
     private TextView[] authRows;
     private TextView lanCacheLink;
     private ProgressDialog updateProgress;
+    private Dialog updateDialogObj, downloadDialog;
+    private ProgressBar downloadBar;
+    private TextView downloadStatus;
     private LinearLayout authContent;
     private TextView authToggle;
     private Spinner spinner;
@@ -1265,30 +1272,99 @@ public class MainActivity extends Activity {
     private void showUpdateDialog(final String tag, String body, final String apkUrl) {
         String msg = body == null ? "" : body.trim();
         if (msg.length() == 0) msg = "发布页未填写更新说明。";
-        new AlertDialog.Builder(this)
-            .setTitle("发现新版本 " + tag)
-            .setMessage(msg)
-            .setNeutralButton("不再提醒", new android.content.DialogInterface.OnClickListener() {
-                public void onClick(android.content.DialogInterface d, int which) {
-                    sp.edit().putString("skip_update_tag", tag).apply();
-                    show("已设置不再提醒该版本", true);
-                }
-            })
-            .setNegativeButton("取消", null)
-            .setPositiveButton("更新", new android.content.DialogInterface.OnClickListener() {
-                public void onClick(android.content.DialogInterface d, int which) { startDownloadApk(apkUrl); }
-            })
-            .show();
+        if (updateDialogObj != null && updateDialogObj.isShowing()) updateDialogObj.dismiss();
+
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(round(CARD, 20, STROKE));
+        panel.setPadding(dp(20), dp(18), dp(20), dp(14));
+
+        panel.addView(title("发现新版本 " + tag, 19, TEXT, true));
+        TextView sub = title("最新发行版简介", 12, MUTED, false);
+        sub.setPadding(0, dp(3), 0, dp(10));
+        panel.addView(sub);
+
+        ScrollView sv = new ScrollView(this);
+        TextView bodyTv = title(msg, 13, TEXT, false);
+        bodyTv.setLineSpacing(dp(2), 1.2f);
+        sv.addView(bodyTv);
+        panel.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(200)));
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.CENTER_VERTICAL);
+        btnRow.setPadding(0, dp(14), 0, 0);
+
+        TextView neverBtn = title("不再提醒", 12, ACCENT, false);
+        neverBtn.getPaint().setFlags(neverBtn.getPaint().getFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+        neverBtn.setPadding(dp(2), dp(8), dp(2), dp(8));
+        neverBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                sp.edit().putString("skip_update_tag", tag).apply();
+                if (updateDialogObj != null) updateDialogObj.dismiss();
+                show("已设置不再提醒该版本", true);
+            }
+        });
+        btnRow.addView(neverBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+
+        Button cancelBtn = button("取消", false);
+        cancelBtn.setTextSize(14);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f);
+        clp.rightMargin = dp(8);
+        btnRow.addView(cancelBtn, clp);
+
+        Button updateBtn = button("更新", true);
+        updateBtn.setTextSize(14);
+        btnRow.addView(updateBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f));
+        panel.addView(btnRow);
+
+        final Dialog d = new Dialog(this);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        d.setContentView(panel);
+        d.setCanceledOnTouchOutside(true);
+        updateDialogObj = d;
+        cancelBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { d.dismiss(); } });
+        updateBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { d.dismiss(); startDownloadApk(apkUrl); }
+        });
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setLayout((int) (getResources().getDisplayMetrics().widthPixels * 0.9f), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        d.show();
+    }
+
+    private Dialog buildDownloadDialog() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(round(CARD, 20, STROKE));
+        panel.setPadding(dp(20), dp(18), dp(20), dp(16));
+        panel.addView(title("正在下载更新", 18, TEXT, true));
+        downloadStatus = title("准备下载…", 13, MUTED, false);
+        downloadStatus.setPadding(0, dp(8), 0, dp(12));
+        panel.addView(downloadStatus);
+        downloadBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        downloadBar.setMax(100);
+        downloadBar.setProgress(0);
+        downloadBar.setProgressTintList(ColorStateList.valueOf(ACCENT));
+        downloadBar.setProgressBackgroundTintList(ColorStateList.valueOf(STROKE));
+        panel.addView(downloadBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(10)));
+        Dialog d = new Dialog(this);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        d.setContentView(panel);
+        d.setCancelable(false);
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setLayout((int) (getResources().getDisplayMetrics().widthPixels * 0.86f), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        return d;
     }
 
     private void startDownloadApk(final String url) {
-        updateProgress = new ProgressDialog(this);
-        updateProgress.setTitle("正在下载更新");
-        updateProgress.setMessage("准备下载…");
-        updateProgress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
-        updateProgress.setMax(100);
-        updateProgress.setCancelable(false);
-        updateProgress.show();
+        downloadDialog = buildDownloadDialog();
+        downloadDialog.show();
         new Thread(new Runnable() {
             public void run() {
                 File out = null;
@@ -1318,11 +1394,10 @@ public class MainActivity extends Activity {
                             last = now;
                             final int pct = total > 0 ? (int) (done * 100 / total) : -1;
                             final long doneKb = done / 1024;
+                            final long totalKb = total / 1024;
                             ui.post(new Runnable() { public void run() {
-                                if (updateProgress != null && updateProgress.isShowing()) {
-                                    if (pct >= 0) updateProgress.setProgress(pct);
-                                    updateProgress.setMessage("已下载 " + (pct >= 0 ? pct + "%" : doneKb + " KB"));
-                                }
+                                if (downloadBar != null) downloadBar.setProgress(pct >= 0 ? pct : 0);
+                                if (downloadStatus != null) downloadStatus.setText("已下载 " + (pct >= 0 ? pct + "%" : doneKb + " KB") + " / 共 " + (totalKb > 0 ? totalKb + " KB" : "未知大小"));
                             }});
                         }
                     }
@@ -1334,7 +1409,7 @@ public class MainActivity extends Activity {
                 final String ferr = err;
                 ui.post(new Runnable() {
                     public void run() {
-                        if (updateProgress != null && updateProgress.isShowing()) { try { updateProgress.dismiss(); } catch (Throwable ignored) { } }
+                        if (downloadDialog != null && downloadDialog.isShowing()) { try { downloadDialog.dismiss(); } catch (Throwable ignored) { } }
                         if (ferr != null || fout == null || fout.length() == 0) {
                             show("下载失败：" + (ferr == null ? "文件为空" : ferr), false);
                             return;
