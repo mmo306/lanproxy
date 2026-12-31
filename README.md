@@ -8,7 +8,7 @@
 
 ## 能帮你解决什么
 
-- **免 Root 也能改系统代理**：用 Shizuku 或系统「无线调试」在应用内配对，点一下自动授权；已 Root 的设备点「一键授权」直接生效
+- **免 Root 也能改系统代理**：用 Shizuku 或系统「无线调试」在应用内配对，点一下自动授权；也可以用另一台手机/电脑通过**远程 ADB** 执行一次授权；已 Root 的设备点「一键授权」直接生效
 - **不用反复输 IP 端口**：把常用代理地址命名保存（如「家里」「公司」），换网络时下拉切换
 - **帮你找到手机 IP**：自动显示本机 IP，还能扫描局域网里的设备名称、IP、MAC，点击复制、支持改名
 - **授权失效会自动发现**：实时检测授权状态，无线调试断开或 Shizuku 停止就自动清除勾选，不会留假状态
@@ -16,7 +16,7 @@
 
 ## 兼容性
 
-- 支持 **Root / Shizuku / 无线调试配对（Android 11+）/ ADB 命令** 多种授权方式
+- 支持 **Root / Shizuku / 无线调试配对（Android 11+）/ 远程 ADB 命令** 多种授权方式
 - **纯 Java、无原生库**：armeabi-v7a / arm64-v8a / x86 全架构通用，arm7 电视盒子可直接安装
 - Android 6.0（API 23）及以上
 
@@ -31,7 +31,7 @@ adb install -r lanproxy-<版本>.apk
 adb shell pm grant com.dsh.lanproxy android.permission.WRITE_SECURE_SETTINGS
 ```
 
-第二条只需执行一次；也可在应用内的「授权模块」中通过 Root / Shizuku / 无线调试完成授权（Android 11 以下没有系统无线调试时需 `adb tcpip 5555` 或 root）。
+第二条只需执行一次；也可在应用内的「授权模块」中通过 Root / Shizuku / 无线调试完成授权，或用另一台手机/电脑通过远程 ADB（`adb connect <设备IP>:5555` 后执行上面的 `pm grant`）授权（Android 11 以下没有系统无线调试时需 `adb tcpip 5555` 或 root）。
 
 ## 与 ffay/lanproxy 的区别
 
