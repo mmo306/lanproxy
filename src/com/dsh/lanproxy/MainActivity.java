@@ -16,6 +16,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
+import android.net.nsd.NsdManager;
+import android.net.nsd.NsdServiceInfo;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -60,6 +62,9 @@ import java.security.PrivateKey;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class MainActivity extends Activity {
     private static final int BG = Color.rgb(13, 17, 23);
@@ -82,6 +87,8 @@ public class MainActivity extends Activity {
     private EditText hostEdit, portEdit;
     private TextView ipText, statusText, resultText, permText;
     private TextView[] authRows;
+    private LinearLayout authContent;
+    private TextView authToggle;
     private Spinner spinner;
     private ArrayAdapter<String> spinnerAdapter;
     private final List<String[]> profiles = new ArrayList<String[]>();
@@ -276,22 +283,43 @@ public class MainActivity extends Activity {
         ipCard.addView(ipHint);
         root.addView(ipCard);
 
-        // 权限卡片
-        LinearLayout permCard = card();
-        permCard.addView(title("系统代理权限", 14, MUTED, false));
+        // 授权模块（可折叠：点击标题展开/收起二级内容）
+        LinearLayout authCard = card();
+        LinearLayout authHeader = new LinearLayout(this);
+        authHeader.setOrientation(LinearLayout.HORIZONTAL);
+        authHeader.setGravity(Gravity.CENTER_VERTICAL);
+        authHeader.setPadding(0, dp(2), 0, dp(2));
+        LinearLayout authTitleBox = new LinearLayout(this);
+        authTitleBox.setOrientation(LinearLayout.VERTICAL);
+        authTitleBox.addView(title("授权模块", 16, TEXT, true));
+        permText = title("", 13, ERR, false);
+        permText.setPadding(0, dp(2), 0, 0);
+        authTitleBox.addView(permText);
+        authHeader.addView(authTitleBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        authToggle = title("展开 ▾", 14, ACCENT, true);
+        authToggle.setPadding(dp(8), dp(6), dp(4), dp(6));
+        authHeader.addView(authToggle);
+        authHeader.setBackground(clickableBg(Color.TRANSPARENT, 12, 0, Color.argb(40, 88, 166, 255)));
+        attachPress(authHeader);
+        authCard.addView(authHeader);
+
+        authContent = new LinearLayout(this);
+        authContent.setOrientation(LinearLayout.VERTICAL);
+        authContent.setPadding(0, dp(8), 0, 0);
+
         LinearLayout permRow = new LinearLayout(this);
         permRow.setOrientation(LinearLayout.HORIZONTAL);
         permRow.setGravity(Gravity.CENTER_VERTICAL);
-        permRow.setPadding(0, dp(6), 0, 0);
-        permText = title("", 16, ERR, true);
-        permRow.addView(permText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        Button grant = button("一键授权", false);
+        permRow.setPadding(0, dp(2), 0, 0);
+        Button grant = button("一键授权", true);
+        grant.setTextSize(14);
         grant.setPadding(dp(14), dp(8), dp(14), dp(8));
         permRow.addView(grant);
-        permCard.addView(permRow);
-        TextView permHint = title("该权限只能由 ADB / root / Shizuku 授予，点击上方按钮可尝试授权", 12, MUTED, false);
-        permHint.setPadding(0, dp(4), 0, 0);
-        permCard.addView(permHint);
+        TextView permHint = title("已 root 设备点「一键授权」直接 su 授权；未 root 用 Shizuku 或无线调试配对", 12, MUTED, false);
+        permHint.setPadding(dp(10), 0, 0, 0);
+        permRow.addView(permHint, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        authContent.addView(permRow);
+
         LinearLayout authRow = new LinearLayout(this);
         authRow.setOrientation(LinearLayout.HORIZONTAL);
         authRow.setPadding(0, dp(8), 0, 0);
@@ -303,20 +331,32 @@ public class MainActivity extends Activity {
         Button wifiBtn = button("无线调试", false);
         wifiBtn.setTextSize(14);
         authRow.addView(wifiBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        permCard.addView(authRow);
-        root.addView(permCard);
+        authContent.addView(authRow);
 
-        // 授权检测列表
-        LinearLayout checkCard = card();
-        checkCard.addView(title("授权检测", 14, MUTED, false));
+        TextView checkTitle = title("授权检测", 13, MUTED, false);
+        checkTitle.setPadding(0, dp(12), 0, 0);
+        authContent.addView(checkTitle);
         String[] names = new String[]{"Root 授权", "Shizuku 授权", "无线调试授权", "系统代理权限"};
         authRows = new TextView[names.length];
         for (int i = 0; i < names.length; i++) {
             authRows[i] = title("○ " + names[i], 14, MUTED, false);
             authRows[i].setPadding(0, dp(6), 0, 0);
-            checkCard.addView(authRows[i]);
+            authContent.addView(authRows[i]);
         }
-        root.addView(checkCard);
+        authCard.addView(authContent);
+
+        boolean expanded = sp.getBoolean("auth_expanded", false);
+        authContent.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        authToggle.setText(expanded ? "收起 ▴" : "展开 ▾");
+        authHeader.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                boolean show = authContent.getVisibility() != View.VISIBLE;
+                authContent.setVisibility(show ? View.VISIBLE : View.GONE);
+                authToggle.setText(show ? "收起 ▴" : "展开 ▾");
+                sp.edit().putBoolean("auth_expanded", show).apply();
+            }
+        });
+        root.addView(authCard);
 
         // 代理地址卡片
         LinearLayout proxyCard = card();
@@ -439,7 +479,7 @@ public class MainActivity extends Activity {
         coolRow.addView(coolLink);
         footer.addView(coolRow);
 
-        String ver = "1.8";
+        String ver = "1.9";
         try {
             ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception ignored) { }
@@ -671,7 +711,7 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT < 30) {
             new AlertDialog.Builder(this)
                 .setTitle("无线调试（Android 11 以下）")
-                .setMessage("本机有线/无线 ADB 配对需要 Android 11+ 的「无线调试」功能。\n\n"
+                .setMessage("本机 ADB 配对需要 Android 11+ 的「无线调试」功能。\n\n"
                     + "Android 11 以下可先在另一台设备执行：\nadb tcpip 5555\nadb connect <本机IP>:5555\n"
                     + "再执行：\nadb shell pm grant " + getPackageName() + " " + PERM + "\n\n"
                     + "已 root 的设备直接点「一键授权」即可。")
@@ -696,26 +736,42 @@ public class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(8), dp(20), dp(4));
-        TextView tip = title("在「开发者选项 → 无线调试」中：\n1. 先记下页面顶部的「IP 地址和端口」（如 192.168.5.70:35435），连接端口填 35435\n2. 点「使用配对码配对设备」，输入其中的 6 位配对码与配对端口\n3. 本应用会用内置密钥完成配对并直接执行授权命令", 12, MUTED, false);
+        TextView tip = title("在系统「无线调试 → 使用配对码配对设备」弹窗中可以看到：\n• WLAN 配对码（6 位）\n• IP 地址和端口（如 192.168.5.70:35135）\n\n把配对码和端口填到下面，连接端口可留空自动发现。应用会用内置密钥完成配对并执行授权命令。", 12, MUTED, false);
         tip.setLineSpacing(dp(2), 1.1f);
         box.addView(tip);
-        final EditText pairPortEdit = numInput("配对端口（配对对话框里显示）", sp.getString("wdb_pair_port", ""), InputType.TYPE_CLASS_NUMBER);
-        final EditText codeEdit = numInput("6 位配对码", "", InputType.TYPE_CLASS_NUMBER);
-        codeEdit.setHint("6 位配对码");
-        final EditText connectPortEdit = numInput("连接端口（无线调试页面顶部）", sp.getString("wdb_connect_port", ""), InputType.TYPE_CLASS_NUMBER);
+        final EditText codeEdit = field("WLAN 配对码（系统弹窗里的 6 位数字）", "", InputType.TYPE_CLASS_NUMBER);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(8);
+        codeEdit.setLayoutParams(clp);
+        box.addView(codeEdit);
+        final EditText pairAddrEdit = field("配对地址，如 192.168.5.70:35135", sp.getString("wdb_pair_addr", ""), InputType.TYPE_CLASS_TEXT);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.topMargin = dp(8);
+        pairAddrEdit.setLayoutParams(plp);
+        box.addView(pairAddrEdit);
+        final EditText connectPortEdit = field("连接端口（可留空，自动发现）", sp.getString("wdb_connect_port", ""), InputType.TYPE_CLASS_NUMBER);
+        LinearLayout.LayoutParams cplp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cplp.topMargin = dp(8);
+        connectPortEdit.setLayoutParams(cplp);
+        box.addView(connectPortEdit);
 
         AlertDialog.Builder b = new AlertDialog.Builder(this)
             .setTitle("无线调试配对并授权")
             .setView(box)
             .setPositiveButton("开始配对", new android.content.DialogInterface.OnClickListener() {
                 public void onClick(android.content.DialogInterface d, int which) {
-                    int pp, cp;
-                    try { pp = Integer.parseInt(pairPortEdit.getText().toString().trim()); } catch (Exception e) { show("配对端口不正确", false); return; }
-                    try { cp = Integer.parseInt(connectPortEdit.getText().toString().trim()); } catch (Exception e) { show("连接端口不正确", false); return; }
                     String code = codeEdit.getText().toString().trim();
-                    if (pp < 1 || pp > 65535 || cp < 1 || cp > 65535) { show("端口不正确", false); return; }
-                    if (code.length() != 6) { show("请输入 6 位配对码", false); return; }
-                    sp.edit().putString("wdb_pair_port", String.valueOf(pp)).putString("wdb_connect_port", String.valueOf(cp)).apply();
+                    if (code.length() != 6) { show("请输入系统弹窗里的 6 位配对码", false); return; }
+                    String addr = pairAddrEdit.getText().toString().trim();
+                    int pp = parsePort(addr);
+                    if (pp < 1 || pp > 65535) { show("配对地址不正确，应类似 192.168.5.70:35135", false); return; }
+                    int cp = -1;
+                    String cps = connectPortEdit.getText().toString().trim();
+                    if (cps.length() > 0) {
+                        try { cp = Integer.parseInt(cps); } catch (Exception e) { cp = -1; }
+                        if (cp < 1 || cp > 65535) { show("连接端口不正确", false); return; }
+                    }
+                    sp.edit().putString("wdb_pair_addr", addr).putString("wdb_connect_port", cp > 0 ? String.valueOf(cp) : "").apply();
                     wirelessPairAndGrant(pp, code, cp);
                 }
             })
@@ -729,8 +785,88 @@ public class MainActivity extends Activity {
         b.show();
     }
 
-    private void wirelessPairAndGrant(final int pairPort, final String code, final int connectPort) {
-        show("正在配对并授权，请保持配对对话框不要关闭…", true);
+    private int parsePort(String addr) {
+        if (addr == null) return -1;
+        addr = addr.trim();
+        int idx = addr.lastIndexOf(':');
+        if (idx < 0) return -1;
+        try { return Integer.parseInt(addr.substring(idx + 1)); } catch (Exception e) { return -1; }
+    }
+
+    /** 通过 mDNS 发现无线调试连接端口（_adb-tls-connect）。 */
+    private int mdnsConnectPort() {
+        try {
+            final AtomicInteger port = new AtomicInteger(-1);
+            final CountDownLatch latch = new CountDownLatch(1);
+            final NsdManager nsd = (NsdManager) getSystemService(Context.NSD_SERVICE);
+            final NsdManager.DiscoveryListener l = new NsdManager.DiscoveryListener() {
+                public void onServiceFound(NsdServiceInfo info) {
+                    int p = info.getPort();
+                    if (p > 0) { port.set(p); latch.countDown(); }
+                    try { nsd.stopServiceDiscovery(this); } catch (Throwable ignored) { }
+                }
+                public void onDiscoveryStarted(String t) { }
+                public void onServiceLost(NsdServiceInfo info) { }
+                public void onStartDiscoveryFailed(String t, int e) { latch.countDown(); }
+                public void onStopDiscoveryFailed(String t, int e) { }
+                public void onDiscoveryStopped(String t) { }
+            };
+            nsd.discoverServices("_adb-tls-connect", NsdManager.PROTOCOL_DNS_SD, l);
+            latch.await(3500, TimeUnit.MILLISECONDS);
+            try { nsd.stopServiceDiscovery(l); } catch (Throwable ignored) { }
+            if (port.get() > 0) return port.get();
+        } catch (Throwable ignored) { }
+        return -1;
+    }
+
+    /** 兜底：读取 /proc/net/tcp(6) 的 LISTEN 端口，范围 30000-65535 作为候选。 */
+    private List<Integer> procListenPorts() {
+        List<Integer> ports = new ArrayList<Integer>();
+        for (String path : new String[]{"/proc/net/tcp", "/proc/net/tcp6"}) {
+            java.io.BufferedReader br = null;
+            try {
+                br = new java.io.BufferedReader(new java.io.FileReader(path));
+                String line;
+                boolean first = true;
+                while ((line = br.readLine()) != null) {
+                    if (first) { first = false; continue; }
+                    String[] parts = line.trim().split("\\s+");
+                    if (parts.length < 4 || !"0A".equals(parts[3])) continue;
+                    int ci = parts[1].indexOf(':');
+                    if (ci < 0) continue;
+                    int p = Integer.parseInt(parts[1].substring(ci + 1), 16);
+                    if (p >= 30000 && p <= 65535 && !ports.contains(p)) ports.add(p);
+                }
+            } catch (Throwable ignored) { }
+            finally { try { if (br != null) br.close(); } catch (Throwable ignored) { } }
+        }
+        return ports;
+    }
+
+    /** 依次尝试候选端口建立 ADB 连接并执行授权命令。 */
+    private boolean tryConnectAndGrant(PrivateKey key, String certPem, List<Integer> ports, final StringBuilder out) {
+        for (Integer portBox : ports) {
+            int port = portBox.intValue();
+            for (String host : new String[]{"127.0.0.1", "::1"}) {
+                AdbClient c = new AdbClient();
+                c.tls = false;
+                c.setClientCert(key, certPem);
+                try {
+                    if (c.connect(host, port, key)) {
+                        String r = c.shell("pm grant " + getPackageName() + " " + PERM);
+                        if (out != null && r != null) out.append(r.trim());
+                        c.close();
+                        return true;
+                    }
+                } catch (Throwable ignored) { }
+                try { c.close(); } catch (Throwable ignored) { }
+            }
+        }
+        return false;
+    }
+
+    private void wirelessPairAndGrant(final int pairPort, final String code, final int userConnectPort) {
+        show("正在配对并授权，请保持系统配对弹窗不要关闭…", true);
         new Thread(new Runnable() {
             public void run() {
                 String msg;
@@ -741,28 +877,23 @@ public class MainActivity extends Activity {
                     AdbPairClient.Result pr = AdbPairClient.pair("127.0.0.1", pairPort, code, keyPem, certPem);
                     if (!pr.ok) {
                         msg = "配对失败：" + pr.message;
-                        ui.post(new Runnable() { public void run() { refreshPermission(); refreshAuthList(); } });
-                        // cannot use non-final msg inside; handled below via holder
                     } else {
                         PrivateKey key = AdbClient.loadKey(keyPem);
-                        String out = null;
-                        boolean connected = false;
-                        for (String host : new String[]{"127.0.0.1", "::1"}) {
-                            AdbClient c = new AdbClient();
-                            c.tls = false;
-                            c.setClientCert(key, certPem);
-                            try {
-                                if (c.connect(host, connectPort, key)) connected = true;
-                                if (connected) { out = c.shell("pm grant " + getPackageName() + " " + PERM); c.close(); break; }
-                            } catch (Throwable ignored) { }
-                            try { c.close(); } catch (Throwable ignored) { }
+                        List<Integer> candidates = new ArrayList<Integer>();
+                        if (userConnectPort > 0) candidates.add(userConnectPort);
+                        else {
+                            int mdns = mdnsConnectPort();
+                            if (mdns > 0) candidates.add(mdns);
+                            if (candidates.isEmpty()) candidates.addAll(procListenPorts());
                         }
+                        StringBuilder out = new StringBuilder();
+                        boolean connected = tryConnectAndGrant(key, certPem, candidates, out);
                         sp.edit().putBoolean("wdb_paired", true).apply();
                         if (connected && hasWriteSecureSettings()) {
                             ok = true;
                             msg = "无线调试配对并授权成功";
                         } else {
-                            msg = connected ? ("已配对，但授权未生效：" + (out == null ? "" : out.trim())) : "配对成功，但连接端口 " + connectPort + " 失败，请确认无线调试已开启且端口正确";
+                            msg = connected ? ("已配对，但授权未生效：" + out.toString()) : "配对成功，但未找到可用的连接端口，请在无线调试页面查看端口后手动填写";
                         }
                     }
                 } catch (Throwable t) {
