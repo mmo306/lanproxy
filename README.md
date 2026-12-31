@@ -5,8 +5,8 @@
 主要用于 **Android TV / 电视盒子** 这类不方便安装代理客户端、应用里也没有代理设置的设备：在手机（或电脑）上开启一个监听局域网地址的 HTTP 代理，再让电视通过本应用把系统流量交给手机上的代理转发，从而解决电视端部分应用直连不畅的问题。
 
 - 包名：`com.dsh.lanproxy`
-- 版本：1.6（versionCode 7）
-- 安装包：[`apk/lanproxy-1.6.apk`](apk/lanproxy-1.6.apk)（约 100 KB）
+- 版本：1.8（versionCode 9）
+- 安装包：[`apk/lanproxy-1.8.apk`](apk/lanproxy-1.8.apk)（约 3.7 MB，含 Conscrypt 库）
 
 > 本应用**本身不是代理服务器，也不转发流量**，它只负责修改/维持 Android 的系统代理设置。真正的代理（如 Clash、v2rayNG、Squid 等局域网 HTTP 代理）需要另行在手机或其他设备上运行。
 
@@ -37,7 +37,12 @@
 
 ## 具体功能
 
-0. **Shizuku 与无线调试授权（v1.6 新增）**
+0. **应用内无线调试配对 + 授权检测（v1.8 新增）**
+   - 「无线调试」按钮不再只是跳转：Android 11+ 会弹出配对框，填入配对端口、6 位配对码、无线调试连接端口，应用内置 adb 密钥完成 SPAKE2 配对（等价 `adb pair`），再用 TLS + ADB 协议直连执行 `pm grant`，全程无需电脑；
+   - 已 root 设备点「一键授权」直接 `su -c pm grant` 完成授权；
+   - 新增「授权检测」列表：Root / Shizuku / 无线调试 / 系统代理权限逐项显示，实际用于授权的来源打 ✓；
+   - 说明：Android 11 以下没有系统无线调试，仍需 `adb tcpip 5555` 或 root。
+1. **Shizuku 与无线调试入口（v1.6）**
    - 权限卡片新增「Shizuku 授权」：检测 Shizuku 安装与运行状态，请求 Shizuku 权限后直接执行 `pm grant`，无需电脑；未安装/未启动时给出提示并可跳转；
    - 权限卡片新增「无线调试」：Android 11+ 直接打开系统无线调试设置；Android 11 以下提示先用 `adb tcpip 5555` 开启（或使用设备自带的网络调试开关）；
    - 应用图标更换为卡通读书少女图标。
@@ -123,7 +128,8 @@ adb shell pm grant com.dsh.lanproxy android.permission.WRITE_SECURE_SETTINGS
 │   ├── MainActivity.java    # 界面、代理启用/关闭/测试/状态
 │   ├── ProxyService.java    # 前台保活服务，每 30 秒重写代理设置
 │   └── BootReceiver.java    # 开机清理代理
-└── apk/lanproxy-1.6.apk     # 已签名安装包（最新）
+└── apk/lanproxy-1.8.apk     # 已签名安装包（最新）
+apk/lanproxy-1.6.apk     # 历史版本
 apk/lanproxy-1.5.apk     # 历史版本
 apk/lanproxy-1.4.apk     # 历史版本
 apk/lanproxy-1.3.apk     # 历史版本

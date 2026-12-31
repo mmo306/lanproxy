@@ -37,12 +37,17 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.dsh.lanproxy.wdb.AdbClient;
+import com.dsh.lanproxy.wdb.AdbPairClient;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import rikka.shizuku.Shizuku;
 import rikka.shizuku.ShizukuRemoteProcess;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.InetAddress;
@@ -51,6 +56,7 @@ import java.net.NetworkInterface;
 import java.net.Proxy;
 import java.net.Socket;
 import java.net.URL;
+import java.security.PrivateKey;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
@@ -75,6 +81,7 @@ public class MainActivity extends Activity {
 
     private EditText hostEdit, portEdit;
     private TextView ipText, statusText, resultText, permText;
+    private TextView[] authRows;
     private Spinner spinner;
     private ArrayAdapter<String> spinnerAdapter;
     private final List<String[]> profiles = new ArrayList<String[]>();
@@ -299,6 +306,18 @@ public class MainActivity extends Activity {
         permCard.addView(authRow);
         root.addView(permCard);
 
+        // 授权检测列表
+        LinearLayout checkCard = card();
+        checkCard.addView(title("授权检测", 14, MUTED, false));
+        String[] names = new String[]{"Root 授权", "Shizuku 授权", "无线调试授权", "系统代理权限"};
+        authRows = new TextView[names.length];
+        for (int i = 0; i < names.length; i++) {
+            authRows[i] = title("○ " + names[i], 14, MUTED, false);
+            authRows[i].setPadding(0, dp(6), 0, 0);
+            checkCard.addView(authRows[i]);
+        }
+        root.addView(checkCard);
+
         // 代理地址卡片
         LinearLayout proxyCard = card();
         proxyCard.addView(title("代理服务器地址", 14, MUTED, false));
@@ -420,7 +439,7 @@ public class MainActivity extends Activity {
         coolRow.addView(coolLink);
         footer.addView(coolRow);
 
-        String ver = "1.6";
+        String ver = "1.8";
         try {
             ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception ignored) { }
@@ -465,6 +484,53 @@ public class MainActivity extends Activity {
         boolean ok = hasWriteSecureSettings();
         permText.setText(ok ? "已授权，可修改系统代理" : "未授权，代理无法生效");
         permText.setTextColor(ok ? OK : ERR);
+        refreshAuthList();
+    }
+
+    private boolean hasRootBinary() {
+        String[] paths = new String[]{"/system/bin/su", "/system/xbin/su", "/sbin/su", "/su/bin/su", "/system/sbin/su", "/vendor/bin/su"};
+        for (String path : paths) {
+            try { if (new java.io.File(path).exists()) return true; } catch (Throwable ignored) { }
+        }
+        return false;
+    }
+
+    private boolean shizukuReady() {
+        try {
+            return isInstalled(SHIZUKU_PKG) && Shizuku.pingBinder()
+                && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable t) { return false; }
+    }
+
+    private void refreshAuthList() {
+        if (authRows == null) return;
+        boolean perm = hasWriteSecureSettings();
+        String src = sp.getString("auth_source", "");
+        boolean rootUsed = perm && "root".equals(src);
+        boolean shizukuUsed = perm && "shizuku".equals(src);
+        boolean wirelessUsed = perm && "wireless".equals(src);
+        boolean paired = sp.getBoolean("wdb_paired", false);
+
+        // Root
+        if (rootUsed) { authRows[0].setText("✓ Root 授权：已用于授权"); authRows[0].setTextColor(OK); }
+        else if (hasRootBinary()) { authRows[0].setText("○ Root 权限可用，未用于授权"); authRows[0].setTextColor(MUTED); }
+        else { authRows[0].setText("○ Root：未检测到"); authRows[0].setTextColor(MUTED); }
+        // Shizuku
+        if (shizukuUsed) { authRows[1].setText("✓ Shizuku 授权：已用于授权"); authRows[1].setTextColor(OK); }
+        else if (shizukuReady()) { authRows[1].setText("○ Shizuku 已就绪，未用于授权"); authRows[1].setTextColor(MUTED); }
+        else { authRows[1].setText("○ Shizuku：未运行或未授权"); authRows[1].setTextColor(MUTED); }
+        // 无线调试
+        if (wirelessUsed) { authRows[2].setText("✓ 无线调试授权：已用于授权"); authRows[2].setTextColor(OK); }
+        else if (paired) { authRows[2].setText("○ 无线调试已配对，未用于本次授权"); authRows[2].setTextColor(MUTED); }
+        else { authRows[2].setText("○ 无线调试：未配对"); authRows[2].setTextColor(MUTED); }
+        // 系统权限
+        if (perm) { authRows[3].setText("✓ 系统代理权限：已授予"); authRows[3].setTextColor(OK); }
+        else { authRows[3].setText("○ 系统代理权限：未授予"); authRows[3].setTextColor(ERR); }
+    }
+
+    private void markAuthSource(String src) {
+        sp.edit().putString("auth_source", src).apply();
+        refreshAuthList();
     }
 
     private void grantPermissionFlow() {
@@ -480,6 +546,7 @@ public class MainActivity extends Activity {
             rooted = p.waitFor() == 0;
         } catch (Exception ignored) { }
         if (rooted && hasWriteSecureSettings()) {
+            markAuthSource("root");
             refreshPermission();
             show("已通过 root 完成授权", true);
             return;
@@ -571,7 +638,7 @@ public class MainActivity extends Activity {
                 ui.post(new Runnable() {
                     public void run() {
                         refreshPermission();
-                        if (hasWriteSecureSettings()) show("已通过 Shizuku 完成授权", true);
+                        if (hasWriteSecureSettings()) { markAuthSource("shizuku"); show("已通过 Shizuku 完成授权", true); }
                         else show("Shizuku 授权失败" + (e == null ? "" : "：" + e), false);
                     }
                 });
@@ -579,43 +646,140 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    private String readAssetText(String name) {
+        try {
+            InputStream in = getAssets().open("shizuku/" + name);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            in.close();
+            return new String(bos.toByteArray(), "UTF-8");
+        } catch (Throwable t) { return null; }
+    }
+
+    private EditText numInput(String hint, String value, int type) {
+        EditText e = field(hint, value, type);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(8);
+        e.setLayoutParams(lp);
+        return e;
+    }
+
     private void wirelessDebuggingFlow() {
-        if (Build.VERSION.SDK_INT >= 30) {
-            try {
-                startActivity(new Intent("android.settings.WIRELESS_DEBUGGING_SETTINGS"));
-                show("请在「无线调试」中开启开关，并允许配对", true);
-                return;
-            } catch (Exception ignored) { }
-            try {
-                startActivity(new Intent("android.settings.APPLICATION_DEVELOPMENT_SETTINGS"));
-                show("请找到「无线调试」并开启", true);
-            } catch (Exception e) {
-                show("无法打开无线调试设置", false);
-            }
+        if (hasWriteSecureSettings()) { show("已获得权限，无需再次授权", true); refreshPermission(); return; }
+        if (Build.VERSION.SDK_INT < 30) {
+            new AlertDialog.Builder(this)
+                .setTitle("无线调试（Android 11 以下）")
+                .setMessage("本机有线/无线 ADB 配对需要 Android 11+ 的「无线调试」功能。\n\n"
+                    + "Android 11 以下可先在另一台设备执行：\nadb tcpip 5555\nadb connect <本机IP>:5555\n"
+                    + "再执行：\nadb shell pm grant " + getPackageName() + " " + PERM + "\n\n"
+                    + "已 root 的设备直接点「一键授权」即可。")
+                .setPositiveButton("复制 tcpip 命令", new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        try {
+                            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                            cm.setPrimaryClip(ClipData.newPlainText("adb", "adb tcpip 5555"));
+                            show("命令已复制：adb tcpip 5555", true);
+                        } catch (Exception e) { show("复制失败", false); }
+                    }
+                })
+                .setNeutralButton("打开开发者选项", new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        try { startActivity(new Intent("android.settings.APPLICATION_DEVELOPMENT_SETTINGS")); }
+                        catch (Exception e) { show("无法打开开发者选项", false); }
+                    }
+                })
+                .setNegativeButton("关闭", null).show();
             return;
         }
-        new AlertDialog.Builder(this)
-            .setTitle("无线调试（Android 11 以下）")
-            .setMessage("Android 11 以下系统没有「无线调试」开关。\n\n"
-                + "方式一：在另一台设备（手机/电脑）通过 adb 执行：\nadb tcpip 5555\n再执行：\nadb connect <本机IP>:5555\n\n"
-                + "方式二：部分电视/盒子在开发者选项里自带「网络调试 / ADB over network」开关，开启后可直接用 adb connect。\n\n"
-                + "连接成功后即可执行：\nadb shell pm grant " + getPackageName() + " " + PERM)
-            .setPositiveButton("复制 tcpip 命令", new android.content.DialogInterface.OnClickListener() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), dp(4));
+        TextView tip = title("在「开发者选项 → 无线调试」中：\n1. 先记下页面顶部的「IP 地址和端口」（如 192.168.5.70:35435），连接端口填 35435\n2. 点「使用配对码配对设备」，输入其中的 6 位配对码与配对端口\n3. 本应用会用内置密钥完成配对并直接执行授权命令", 12, MUTED, false);
+        tip.setLineSpacing(dp(2), 1.1f);
+        box.addView(tip);
+        final EditText pairPortEdit = numInput("配对端口（配对对话框里显示）", sp.getString("wdb_pair_port", ""), InputType.TYPE_CLASS_NUMBER);
+        final EditText codeEdit = numInput("6 位配对码", "", InputType.TYPE_CLASS_NUMBER);
+        codeEdit.setHint("6 位配对码");
+        final EditText connectPortEdit = numInput("连接端口（无线调试页面顶部）", sp.getString("wdb_connect_port", ""), InputType.TYPE_CLASS_NUMBER);
+
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+            .setTitle("无线调试配对并授权")
+            .setView(box)
+            .setPositiveButton("开始配对", new android.content.DialogInterface.OnClickListener() {
                 public void onClick(android.content.DialogInterface d, int which) {
-                    try {
-                        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                        cm.setPrimaryClip(ClipData.newPlainText("adb", "adb tcpip 5555"));
-                        show("命令已复制：adb tcpip 5555", true);
-                    } catch (Exception e) { show("复制失败", false); }
+                    int pp, cp;
+                    try { pp = Integer.parseInt(pairPortEdit.getText().toString().trim()); } catch (Exception e) { show("配对端口不正确", false); return; }
+                    try { cp = Integer.parseInt(connectPortEdit.getText().toString().trim()); } catch (Exception e) { show("连接端口不正确", false); return; }
+                    String code = codeEdit.getText().toString().trim();
+                    if (pp < 1 || pp > 65535 || cp < 1 || cp > 65535) { show("端口不正确", false); return; }
+                    if (code.length() != 6) { show("请输入 6 位配对码", false); return; }
+                    sp.edit().putString("wdb_pair_port", String.valueOf(pp)).putString("wdb_connect_port", String.valueOf(cp)).apply();
+                    wirelessPairAndGrant(pp, code, cp);
                 }
             })
-            .setNeutralButton("打开开发者选项", new android.content.DialogInterface.OnClickListener() {
+            .setNeutralButton("无线调试设置", new android.content.DialogInterface.OnClickListener() {
                 public void onClick(android.content.DialogInterface d, int which) {
-                    try { startActivity(new Intent("android.settings.APPLICATION_DEVELOPMENT_SETTINGS")); }
-                    catch (Exception e) { show("无法打开开发者选项", false); }
+                    try { startActivity(new Intent("android.settings.WIRELESS_DEBUGGING_SETTINGS")); }
+                    catch (Exception e) { show("无法打开无线调试设置", false); }
                 }
             })
-            .setNegativeButton("关闭", null).show();
+            .setNegativeButton("关闭", null);
+        b.show();
+    }
+
+    private void wirelessPairAndGrant(final int pairPort, final String code, final int connectPort) {
+        show("正在配对并授权，请保持配对对话框不要关闭…", true);
+        new Thread(new Runnable() {
+            public void run() {
+                String msg;
+                boolean ok = false;
+                try {
+                    String keyPem = readAssetText("adbkey.txt");
+                    String certPem = readAssetText("adbcert.txt");
+                    AdbPairClient.Result pr = AdbPairClient.pair("127.0.0.1", pairPort, code, keyPem, certPem);
+                    if (!pr.ok) {
+                        msg = "配对失败：" + pr.message;
+                        ui.post(new Runnable() { public void run() { refreshPermission(); refreshAuthList(); } });
+                        // cannot use non-final msg inside; handled below via holder
+                    } else {
+                        PrivateKey key = AdbClient.loadKey(keyPem);
+                        String out = null;
+                        boolean connected = false;
+                        for (String host : new String[]{"127.0.0.1", "::1"}) {
+                            AdbClient c = new AdbClient();
+                            c.tls = false;
+                            c.setClientCert(key, certPem);
+                            try {
+                                if (c.connect(host, connectPort, key)) connected = true;
+                                if (connected) { out = c.shell("pm grant " + getPackageName() + " " + PERM); c.close(); break; }
+                            } catch (Throwable ignored) { }
+                            try { c.close(); } catch (Throwable ignored) { }
+                        }
+                        sp.edit().putBoolean("wdb_paired", true).apply();
+                        if (connected && hasWriteSecureSettings()) {
+                            ok = true;
+                            msg = "无线调试配对并授权成功";
+                        } else {
+                            msg = connected ? ("已配对，但授权未生效：" + (out == null ? "" : out.trim())) : "配对成功，但连接端口 " + connectPort + " 失败，请确认无线调试已开启且端口正确";
+                        }
+                    }
+                } catch (Throwable t) {
+                    msg = "无线调试授权异常：" + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
+                }
+                final boolean fok = ok;
+                final String fm = msg;
+                ui.post(new Runnable() {
+                    public void run() {
+                        refreshPermission();
+                        if (fok) markAuthSource("wireless");
+                        refreshAuthList();
+                        show(fm, fok);
+                    }
+                });
+            }
+        }).start();
     }
 
     // ---------- 本机 IP ----------
