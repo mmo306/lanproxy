@@ -85,6 +85,7 @@ public class MainActivity extends Activity {
     private static final String COOLAPK_LABEL = "@广东人过冬靠的是一身正气";
 
     private EditText hostEdit, portEdit;
+    private String localIp;
     private TextView ipText, statusText, resultText, permText;
     private TextView[] authRows;
     private LinearLayout authContent;
@@ -281,6 +282,13 @@ public class MainActivity extends Activity {
         TextView ipHint = title("代理服务器（如手机）需与本机处于同一局域网", 12, MUTED, false);
         ipHint.setPadding(0, dp(2), 0, 0);
         ipCard.addView(ipHint);
+        Button scanBtn = button("扫描局域网设备", false);
+        scanBtn.setTextSize(14);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(10);
+        scanBtn.setLayoutParams(slp);
+        scanBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { scanLanDevices(); } });
+        ipCard.addView(scanBtn);
         root.addView(ipCard);
 
         // 授权模块（可折叠：点击标题展开/收起二级内容）
@@ -960,7 +968,143 @@ public class MainActivity extends Activity {
                 }
             }
         } catch (Exception ignored) { }
+        localIp = ip;
         ipText.setText(ip == null ? "未检测到局域网 IP" : ip);
+    }
+
+    // ---------- 局域网设备扫描 ----------
+
+    private void scanLanDevices() {
+        if (localIp == null) detectIp();
+        if (localIp == null) { show("未检测到本机局域网 IP，请先连接 Wi-Fi", false); return; }
+        final String lip = localIp;
+        show("正在扫描局域网设备，请稍候…", true);
+        new Thread(new Runnable() {
+            public void run() {
+                final List<String[]> devs = scanLan(lip);
+                ui.post(new Runnable() {
+                    public void run() {
+                        resultText.setTextColor(TEXT);
+                        resultText.setText("扫描完成，共发现 " + devs.size() + " 台设备");
+                        showLanDialog(devs);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** 扫描同网段设备：ping 并发探测 + /proc/net/arp 缓存，再尝试反查主机名。 */
+    private List<String[]> scanLan(String myIp) {
+        String[] seg = myIp.split("\\.");
+        String base = seg[0] + "." + seg[1] + "." + seg[2] + ".";
+        java.util.Map<String, String> macs = new java.util.HashMap<String, String>();
+        try {
+            java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader("/proc/net/arp"));
+            String line;
+            boolean first = true;
+            while ((line = br.readLine()) != null) {
+                if (first) { first = false; continue; }
+                String[] cols = line.trim().split("\\s+");
+                if (cols.length >= 4 && !"00:00:00:00:00:00".equals(cols[3])) macs.put(cols[0], cols[3]);
+            }
+            br.close();
+        } catch (Throwable ignored) { }
+
+        final java.util.Set<String> found = java.util.Collections.synchronizedSet(new java.util.LinkedHashSet<String>());
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(48);
+        final CountDownLatch latch = new CountDownLatch(254);
+        for (int i = 1; i <= 254; i++) {
+            final String host = base + i;
+            if (host.equals(myIp)) { latch.countDown(); continue; }
+            pool.execute(new Runnable() {
+                public void run() {
+                    try {
+                        Process pr = Runtime.getRuntime().exec(new String[]{"/system/bin/ping", "-c", "1", "-W", "1", host});
+                        if (pr.waitFor() == 0) found.add(host);
+                    } catch (Throwable ignored) { }
+                    finally { latch.countDown(); }
+                }
+            });
+        }
+        try { latch.await(12, TimeUnit.SECONDS); } catch (Throwable ignored) { }
+        pool.shutdownNow();
+        found.addAll(macs.keySet());
+
+        List<String> sorted = new ArrayList<String>(found);
+        java.util.Collections.sort(sorted, new java.util.Comparator<String>() {
+            public int compare(String a, String b) {
+                try { return Integer.compare(Integer.parseInt(a.substring(a.lastIndexOf('.') + 1)), Integer.parseInt(b.substring(b.lastIndexOf('.') + 1))); }
+                catch (Exception e) { return a.compareTo(b); }
+            }
+        });
+        List<String[]> out = new ArrayList<String[]>();
+        java.util.concurrent.ExecutorService dnsPool = java.util.concurrent.Executors.newFixedThreadPool(16);
+        for (final String ip : sorted) {
+            String name = "未知设备";
+            try {
+                java.util.concurrent.Future<String> f = dnsPool.submit(new java.util.concurrent.Callable<String>() {
+                    public String call() {
+                        try { return InetAddress.getByName(ip).getCanonicalHostName(); } catch (Throwable t) { return null; }
+                    }
+                });
+                String n = f.get(800, TimeUnit.MILLISECONDS);
+                if (n != null && n.length() > 0 && !n.equals(ip)) name = n;
+            } catch (Throwable ignored) { }
+            String mac = macs.get(ip);
+            if (name.equals("未知设备") && mac != null) name = "未知设备";
+            out.add(new String[]{name, ip, mac == null ? "" : mac});
+        }
+        dnsPool.shutdownNow();
+        return out;
+    }
+
+    private void showLanDialog(List<String[]> devs) {
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(20), dp(8), dp(20), dp(8));
+        if (devs.isEmpty()) {
+            list.addView(title("未发现局域网设备，请确认 Wi-Fi 已开启且与设备在同一网段", 13, MUTED, false));
+        }
+        for (final String[] d : devs) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(10), 0, dp(10));
+            LinearLayout txt = new LinearLayout(this);
+            txt.setOrientation(LinearLayout.VERTICAL);
+            txt.addView(title(d[0], 14, TEXT, true));
+            if (d[2] != null && d[2].length() > 0) {
+                TextView macTv = title(d[2], 11, MUTED, false);
+                macTv.setPadding(0, dp(2), 0, 0);
+                txt.addView(macTv);
+            }
+            row.addView(txt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            final String ipStr = d[1];
+            TextView ipTv = title(d[1] + "  ⧉复制", 13, ACCENT, false);
+            ipTv.setPadding(dp(8), dp(6), dp(2), dp(6));
+            ipTv.setBackground(clickableBg(Color.TRANSPARENT, 8, 0, Color.argb(50, 88, 166, 255)));
+            ipTv.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    try {
+                        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                        cm.setPrimaryClip(ClipData.newPlainText("ip", ipStr));
+                        show("已复制 IP：" + ipStr, true);
+                    } catch (Exception e) { show("复制失败", false); }
+                }
+            });
+            row.addView(ipTv);
+            list.addView(row);
+            View divider = new View(this);
+            divider.setBackgroundColor(STROKE);
+            list.addView(divider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        }
+        ScrollView sv = new ScrollView(this);
+        sv.addView(list);
+        new AlertDialog.Builder(this)
+            .setTitle("局域网设备（" + devs.size() + "）")
+            .setView(sv)
+            .setPositiveButton("关闭", null)
+            .show();
     }
 
     // ---------- 配置方案 ----------
