@@ -89,6 +89,7 @@ public class MainActivity extends Activity {
     private String localIp;
     private TextView ipText, statusText, resultText, permText, scanStatus;
     private TextView[] authRows;
+    private TextView lanCacheLink;
     private LinearLayout authContent;
     private TextView authToggle;
     private Spinner spinner;
@@ -118,6 +119,7 @@ public class MainActivity extends Activity {
         refreshStatus();
         refreshPermission();
         detectIp();
+        updateLanCacheLink(loadCachedDevices().size());
         if (sp.getBoolean("enabled", false)) startProxyService();
     }
 
@@ -127,6 +129,46 @@ public class MainActivity extends Activity {
         detectIp();
         refreshPermission();
         refreshStatus();
+        verifyAuthState();
+    }
+
+    /** 实时校验当前记录的授权来源是否仍有效；失效则清除勾选并刷新界面。 */
+    private void verifyAuthState() {
+        final String src = sp.getString("auth_source", "");
+        final boolean paired = sp.getBoolean("wdb_paired", false);
+        if (src.length() == 0 && !paired) return;
+        new Thread(new Runnable() {
+            public void run() {
+                boolean changed = false;
+                final String[] note = new String[]{null};
+                if ("shizuku".equals(src) && !shizukuReady()) {
+                    sp.edit().remove("auth_source").apply();
+                    note[0] = "Shizuku 授权已失效，已刷新授权状态";
+                    changed = true;
+                } else if ("root".equals(src) && !hasWriteSecureSettings()) {
+                    sp.edit().remove("auth_source").apply();
+                    note[0] = "Root 授权已失效，已刷新授权状态";
+                    changed = true;
+                }
+                boolean wirelessSrc = "wireless".equals(src);
+                if (wirelessSrc || paired) {
+                    boolean alive = WdbShell.probe(MainActivity.this);
+                    if (!alive) {
+                        if (wirelessSrc) { sp.edit().remove("auth_source").apply(); note[0] = "无线调试连接已断开，已刷新授权状态"; changed = true; }
+                        if (paired) { sp.edit().putBoolean("wdb_paired", false).apply(); changed = true; }
+                    }
+                }
+                final boolean ch = changed;
+                final String msg = note[0];
+                ui.post(new Runnable() {
+                    public void run() {
+                        refreshPermission();
+                        refreshAuthList();
+                        if (ch && msg != null) { resultText.setTextColor(MUTED); resultText.setText(msg); }
+                    }
+                });
+            }
+        }).start();
     }
 
     private int dp(int v) {
@@ -293,6 +335,15 @@ public class MainActivity extends Activity {
         scanStatus = title("", 12, MUTED, false);
         scanStatus.setPadding(0, dp(6), 0, 0);
         ipCard.addView(scanStatus);
+        lanCacheLink = title("", 12, ACCENT, false);
+        lanCacheLink.getPaint().setFlags(lanCacheLink.getPaint().getFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+        lanCacheLink.setGravity(Gravity.END);
+        lanCacheLink.setPadding(0, dp(4), 0, 0);
+        lanCacheLink.setVisibility(View.GONE);
+        lanCacheLink.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showLanDialog(loadCachedDevices()); }
+        });
+        ipCard.addView(lanCacheLink, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(ipCard);
 
         // 授权模块（可折叠：点击标题展开/收起二级内容）
@@ -534,7 +585,7 @@ public class MainActivity extends Activity {
         enable.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { enableProxy(); } });
         disable.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { disableProxy(); } });
         test.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { testProxy(); } });
-        refresh.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { refreshStatus(); } });
+        refresh.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { refreshStatus(); verifyAuthState(); } });
         grant.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { grantPermissionFlow(); } });
         shizukuBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { shizukuFlow(); } });
         wifiBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { wirelessDebuggingFlow(); } });
@@ -1008,7 +1059,8 @@ public class MainActivity extends Activity {
                             msg = "无线调试已连接，但无法执行 shell 命令";
                         }
                     } else {
-                        msg = "未连接到无线调试（请确认无线调试已开启），可点「无线调试」重新配对或手动填写连接端口";
+                        sp.edit().remove("auth_source").putBoolean("wdb_paired", false).apply();
+                        msg = "未连接到无线调试（请确认无线调试已开启），已清除失效的无线调试授权，可点「无线调试」重新配对";
                     }
                 } catch (Throwable t) {
                     msg = "无线调试授权异常：" + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
@@ -1124,6 +1176,7 @@ public class MainActivity extends Activity {
                     public void run() {
                         scanStatus.setTextColor(OK);
                         scanStatus.setText("扫描完成，共发现 " + devs.size() + " 台设备");
+                        saveCachedDevices(devs);
                         showLanDialog(devs);
                     }
                 });
@@ -1194,6 +1247,40 @@ public class MainActivity extends Activity {
         }
         dnsPool.shutdownNow();
         return out;
+    }
+
+    private void saveCachedDevices(List<String[]> devs) {
+        try {
+            JSONArray arr = new JSONArray();
+            for (String[] d : devs) {
+                JSONObject o = new JSONObject();
+                o.put("name", d[0]); o.put("ip", d[1]); o.put("mac", d[2] == null ? "" : d[2]);
+                arr.put(o);
+            }
+            sp.edit().putString("lan_devices", arr.toString()).apply();
+        } catch (Throwable ignored) { }
+        updateLanCacheLink(devs.size());
+    }
+
+    private List<String[]> loadCachedDevices() {
+        List<String[]> out = new ArrayList<String[]>();
+        try {
+            String raw = sp.getString("lan_devices", "");
+            if (raw.length() == 0) return out;
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                out.add(new String[]{o.optString("name"), o.optString("ip"), o.optString("mac")});
+            }
+        } catch (Throwable ignored) { }
+        return out;
+    }
+
+    private void updateLanCacheLink(int count) {
+        if (lanCacheLink == null) return;
+        if (count <= 0) { lanCacheLink.setVisibility(View.GONE); return; }
+        lanCacheLink.setVisibility(View.VISIBLE);
+        lanCacheLink.setText("查看已保存的局域网设备（" + count + "）▸");
     }
 
     private void showLanDialog(List<String[]> devs) {

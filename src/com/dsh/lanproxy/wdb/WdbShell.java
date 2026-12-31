@@ -111,6 +111,12 @@ public class WdbShell {
         return list;
     }
 
+    /** 探测无线调试通道是否仍可用（执行 true）。 */
+    public static boolean probe(Context ctx) {
+        String r = exec(ctx, "true");
+        return r != null;
+    }
+
     /** 用无线调试 shell 执行一条命令；成功返回输出（可能为空串），失败返回 null。 */
     public static String exec(Context ctx, String cmd) {
         try {
