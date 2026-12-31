@@ -5,9 +5,13 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -22,6 +26,7 @@ import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
@@ -54,6 +59,10 @@ public class MainActivity extends Activity {
     private static final int OK = Color.rgb(63, 185, 80);
     private static final int ERR = Color.rgb(248, 81, 73);
     private static final String REPO_URL = "https://github.com/mmo306/lanproxy";
+    private static final String COOLAPK_URL = "https://www.coolapk.com/u/32880053";
+    private static final String AUTHOR = "@维西小e";
+    private static final String REPO_LABEL = "@delay no more(mmo306)";
+    private static final String COOLAPK_LABEL = "@广东人过冬靠的是一身正气";
 
     private EditText hostEdit, portEdit;
     private TextView ipText, statusText, resultText;
@@ -95,6 +104,51 @@ public class MainActivity extends Activity {
         return g;
     }
 
+    private int darken(int color, float f) {
+        int r = (int) (Color.red(color) * f);
+        int g = (int) (Color.green(color) * f);
+        int b = (int) (Color.blue(color) * f);
+        return Color.rgb(r, g, b);
+    }
+
+    private Drawable clickableBg(int fill, int radiusDp, int strokeColor, int rippleColor) {
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_pressed}, round(darken(fill, 0.78f), radiusDp, strokeColor));
+        states.addState(new int[]{}, round(fill, radiusDp, strokeColor));
+        return new RippleDrawable(ColorStateList.valueOf(rippleColor), states, null);
+    }
+
+    private void attachPress(View v) {
+        v.setOnTouchListener(new View.OnTouchListener() {
+            public boolean onTouch(View view, android.view.MotionEvent event) {
+                int action = event.getActionMasked();
+                if (action == android.view.MotionEvent.ACTION_DOWN) {
+                    view.animate().scaleX(0.96f).scaleY(0.96f).alpha(0.85f).setDuration(80).start();
+                } else if (action == android.view.MotionEvent.ACTION_UP
+                        || action == android.view.MotionEvent.ACTION_CANCEL) {
+                    view.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(140).start();
+                }
+                return false;
+            }
+        });
+    }
+
+    private TextView linkText(String text) {
+        TextView tv = title(text, 13, ACCENT, true);
+        tv.setPadding(dp(8), dp(6), dp(8), dp(6));
+        tv.setBackground(clickableBg(Color.TRANSPARENT, 10, 0, Color.argb(60, 88, 166, 255)));
+        attachPress(tv);
+        return tv;
+    }
+
+    private void openLink(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception e) {
+            show("无法打开链接：" + url, false);
+        }
+    }
+
     private LinearLayout card() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -122,10 +176,13 @@ public class MainActivity extends Activity {
         b.setTextSize(15);
         b.setTextColor(primary ? Color.WHITE : ACCENT);
         b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setBackground(primary ? round(ACCENT, 14, 0) : round(FIELD, 14, STROKE));
+        b.setBackground(primary
+            ? clickableBg(ACCENT, 14, 0, Color.argb(90, 255, 255, 255))
+            : clickableBg(FIELD, 14, STROKE, Color.argb(60, 88, 166, 255)));
         b.setPadding(dp(12), dp(10), dp(12), dp(10));
         b.setMinHeight(0);
         b.setMinimumHeight(0);
+        attachPress(b);
         return b;
     }
 
@@ -153,7 +210,16 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(18), dp(18), dp(18), dp(18));
 
-        root.addView(title("局域网代理", 26, TEXT, true));
+        LinearLayout brand = new LinearLayout(this);
+        brand.setOrientation(LinearLayout.HORIZONTAL);
+        brand.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.mipmap.ic_launcher);
+        brand.addView(logo, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        TextView appTitle = title("局域网代理", 26, TEXT, true);
+        appTitle.setPadding(dp(10), 0, 0, 0);
+        brand.addView(appTitle);
+        root.addView(brand);
         TextView sub = title("把系统 HTTP 代理指向局域网内的代理服务器", 13, MUTED, false);
         sub.setPadding(0, dp(4), 0, dp(16));
         root.addView(sub);
@@ -169,6 +235,8 @@ public class MainActivity extends Activity {
         ipRow.addView(ipText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         TextView redetect = title("重新检测", 14, ACCENT, true);
         redetect.setPadding(dp(10), dp(6), dp(4), dp(6));
+        redetect.setBackground(clickableBg(Color.TRANSPARENT, 10, 0, Color.argb(60, 88, 166, 255)));
+        attachPress(redetect);
         redetect.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { detectIp(); }
         });
@@ -270,24 +338,43 @@ public class MainActivity extends Activity {
         profileCard.addView(prow);
         root.addView(profileCard);
 
-        // 底部仓库署名
+        // 底部作者与链接信息
         LinearLayout footer = new LinearLayout(this);
-        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setOrientation(LinearLayout.VERTICAL);
         footer.setGravity(Gravity.CENTER);
         footer.setPadding(0, dp(14), 0, dp(8));
-        footer.addView(title("我的仓库", 13, MUTED, false));
-        TextView jump = title("跳转", 13, ACCENT, true);
-        jump.setPadding(dp(8), dp(4), dp(4), dp(4));
-        jump.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(REPO_URL)));
-                } catch (Exception e) {
-                    show("无法打开链接：" + REPO_URL, false);
-                }
-            }
+
+        footer.addView(title("作者  " + AUTHOR, 13, MUTED, false));
+
+        LinearLayout repoRow = new LinearLayout(this);
+        repoRow.setOrientation(LinearLayout.HORIZONTAL);
+        repoRow.setGravity(Gravity.CENTER_VERTICAL);
+        repoRow.addView(title("仓库", 13, MUTED, false));
+        TextView repoLink = linkText(REPO_LABEL);
+        repoLink.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { openLink(REPO_URL); }
         });
-        footer.addView(jump);
+        repoRow.addView(repoLink);
+        footer.addView(repoRow);
+
+        LinearLayout coolRow = new LinearLayout(this);
+        coolRow.setOrientation(LinearLayout.HORIZONTAL);
+        coolRow.setGravity(Gravity.CENTER_VERTICAL);
+        coolRow.addView(title("酷安", 13, MUTED, false));
+        TextView coolLink = linkText(COOLAPK_LABEL);
+        coolLink.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { openLink(COOLAPK_URL); }
+        });
+        coolRow.addView(coolLink);
+        footer.addView(coolRow);
+
+        String ver = "1.4";
+        try {
+            ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignored) { }
+        TextView verText = title("版本 v" + ver, 12, MUTED, false);
+        verText.setPadding(0, dp(6), 0, 0);
+        footer.addView(verText);
         root.addView(footer);
 
         scroll.addView(root);
