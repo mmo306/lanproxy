@@ -78,7 +78,7 @@ public class MainActivity extends Activity {
     private static final int OK = Color.rgb(63, 185, 80);
     private static final int ERR = Color.rgb(248, 81, 73);
     private static final String REPO_URL = "https://github.com/mmo306/lanproxy";
-    private static final String SHIZUKU_PKG = "moe.shizuku.manager";
+    private static final String SHIZUKU_PKG = "moe.shizuku.privileged.api";
     private static final String COOLAPK_URL = "https://www.coolapk.com/u/32880053";
     private static final String AUTHOR = "@维西小e";
     private static final String REPO_LABEL = "@delay no more(mmo306)";
