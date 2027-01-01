@@ -14,11 +14,6 @@ public class ProxyService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable apply = new Runnable() {
         public void run() {
-            SharedPreferences sp = getSharedPreferences("lanproxy", MODE_PRIVATE);
-            if (!sp.getBoolean("enabled", false)) {
-                stopSelf();
-                return;
-            }
             applyProxy();
             handler.postDelayed(this, 30000);
         }
@@ -49,30 +44,6 @@ public class ProxyService extends Service {
         super.onDestroy();
     }
 
-    @Override
-    public void onTaskRemoved(Intent rootIntent) {
-        handler.removeCallbacks(apply);
-        SharedPreferences sp = getSharedPreferences("lanproxy", MODE_PRIVATE);
-        sp.edit().putBoolean("enabled", false).apply();
-        try {
-            Settings.Global.putString(getContentResolver(), "http_proxy", ":0");
-            Settings.Global.putString(getContentResolver(), "global_http_proxy_host", null);
-            Settings.Global.putString(getContentResolver(), "global_http_proxy_port", null);
-            Settings.Global.putString(getContentResolver(), "global_http_proxy_exclusion_list", null);
-        } catch (SecurityException e) {
-            if (sp.getBoolean("wdb_paired", false) || "wireless".equals(sp.getString("auth_source", ""))) {
-                new Thread(new Runnable() {
-                    public void run() {
-                        com.dsh.lanproxy.wdb.WdbShell.exec(ProxyService.this, "settings put global http_proxy :0; settings delete global global_http_proxy_host; settings delete global global_http_proxy_port; settings delete global global_http_proxy_exclusion_list");
-                    }
-                }).start();
-            }
-        }
-        try { stopForeground(true); } catch (Throwable ignored) { }
-        stopSelf();
-        super.onTaskRemoved(rootIntent);
-    }
-
     public IBinder onBind(Intent intent) { return null; }
 
     private void createChannel() {
@@ -95,6 +66,7 @@ public class ProxyService extends Service {
             Settings.Global.putString(getContentResolver(), "global_http_proxy_host", host);
             Settings.Global.putString(getContentResolver(), "global_http_proxy_port", port);
             Settings.Global.putString(getContentResolver(), "global_http_proxy_exclusion_list", "localhost,127.0.0.1");
+            sp.edit().putBoolean("enabled", true).apply();
         } catch (SecurityException e) {
             if (sp.getBoolean("wdb_paired", false) || "wireless".equals(sp.getString("auth_source", ""))) {
                 final String cmd = "settings put global http_proxy " + host + ":" + port

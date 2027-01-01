@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.dsh.lanproxy"
-    android:versionCode="16"
-    android:versionName="2.4">
+    android:versionCode="14"
+    android:versionName="2.2">
     <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="28" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -18,7 +18,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-       <service android:name="com.dsh.lanproxy.ProxyService" android:enabled="true" android:exported="true" android:stopWithTask="true"><intent-filter><action android:name="com.dsh.lanproxy.START" /></intent-filter></service>
+       <service android:name="com.dsh.lanproxy.ProxyService" android:enabled="true" android:exported="true"><intent-filter><action android:name="com.dsh.lanproxy.START" /></intent-filter></service>
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
