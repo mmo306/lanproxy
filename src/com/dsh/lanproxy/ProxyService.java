@@ -51,24 +51,24 @@ public class ProxyService extends Service {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
+        handler.removeCallbacks(apply);
         SharedPreferences sp = getSharedPreferences("lanproxy", MODE_PRIVATE);
-        if (sp.getBoolean("enabled", false)) {
-            sp.edit().putBoolean("enabled", false).apply();
-            try {
-                Settings.Global.putString(getContentResolver(), "http_proxy", ":0");
-                Settings.Global.putString(getContentResolver(), "global_http_proxy_host", null);
-                Settings.Global.putString(getContentResolver(), "global_http_proxy_port", null);
-                Settings.Global.putString(getContentResolver(), "global_http_proxy_exclusion_list", null);
-            } catch (SecurityException e) {
-                if (sp.getBoolean("wdb_paired", false) || "wireless".equals(sp.getString("auth_source", ""))) {
-                    new Thread(new Runnable() {
-                        public void run() {
-                            com.dsh.lanproxy.wdb.WdbShell.exec(ProxyService.this, "settings put global http_proxy :0; settings delete global global_http_proxy_host; settings delete global global_http_proxy_port; settings delete global global_http_proxy_exclusion_list");
-                        }
-                    }).start();
-                }
+        sp.edit().putBoolean("enabled", false).apply();
+        try {
+            Settings.Global.putString(getContentResolver(), "http_proxy", ":0");
+            Settings.Global.putString(getContentResolver(), "global_http_proxy_host", null);
+            Settings.Global.putString(getContentResolver(), "global_http_proxy_port", null);
+            Settings.Global.putString(getContentResolver(), "global_http_proxy_exclusion_list", null);
+        } catch (SecurityException e) {
+            if (sp.getBoolean("wdb_paired", false) || "wireless".equals(sp.getString("auth_source", ""))) {
+                new Thread(new Runnable() {
+                    public void run() {
+                        com.dsh.lanproxy.wdb.WdbShell.exec(ProxyService.this, "settings put global http_proxy :0; settings delete global global_http_proxy_host; settings delete global global_http_proxy_port; settings delete global global_http_proxy_exclusion_list");
+                    }
+                }).start();
             }
         }
+        try { stopForeground(true); } catch (Throwable ignored) { }
         stopSelf();
         super.onTaskRemoved(rootIntent);
     }

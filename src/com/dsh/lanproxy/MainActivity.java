@@ -115,9 +115,6 @@ public class MainActivity extends Activity {
     private int selectedProfile = -1;
     private SharedPreferences sp;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final Runnable autoCloseRunnable = new Runnable() {
-        public void run() { closeProxySilently(); }
-    };
     private final Shizuku.OnRequestPermissionResultListener shizukuListener = new Shizuku.OnRequestPermissionResultListener() {
         public void onRequestPermissionResult(int requestCode, int grantResult) {
             if (grantResult == PackageManager.PERMISSION_GRANTED) {
@@ -192,24 +189,8 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    protected void onStart() {
-        super.onStart();
-        ui.removeCallbacks(autoCloseRunnable);
-    }
-
-    @Override
-    protected void onStop() {
-        super.onStop();
-        if (!isChangingConfigurations() && sp != null && sp.getBoolean("enabled", false)) {
-            ui.removeCallbacks(autoCloseRunnable);
-            ui.postDelayed(autoCloseRunnable, 600);
-        }
-    }
-
-    @Override
     protected void onDestroy() {
         if (isFinishing()) {
-            ui.removeCallbacks(autoCloseRunnable);
             closeProxySilently();
         }
         super.onDestroy();
