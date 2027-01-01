@@ -115,6 +115,9 @@ public class MainActivity extends Activity {
     private int selectedProfile = -1;
     private SharedPreferences sp;
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Runnable autoCloseRunnable = new Runnable() {
+        public void run() { closeProxySilently(); }
+    };
     private final Shizuku.OnRequestPermissionResultListener shizukuListener = new Shizuku.OnRequestPermissionResultListener() {
         public void onRequestPermissionResult(int requestCode, int grantResult) {
             if (grantResult == PackageManager.PERMISSION_GRANTED) {
@@ -189,28 +192,49 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        ui.removeCallbacks(autoCloseRunnable);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (!isChangingConfigurations() && sp != null && sp.getBoolean("enabled", false)) {
+            ui.removeCallbacks(autoCloseRunnable);
+            ui.postDelayed(autoCloseRunnable, 600);
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         if (isFinishing()) {
-            try {
-                if (sp.getBoolean("enabled", false)) {
-                    sp.edit().putBoolean("enabled", false).apply();
-                    stopService(new Intent(this, ProxyService.class));
-                    try {
-                        Settings.Global.putString(getContentResolver(), "http_proxy", ":0");
-                        Settings.Global.putString(getContentResolver(), "global_http_proxy_host", null);
-                        Settings.Global.putString(getContentResolver(), "global_http_proxy_port", null);
-                        Settings.Global.putString(getContentResolver(), "global_http_proxy_exclusion_list", null);
-                    } catch (SecurityException se) {
-                        new Thread(new Runnable() {
-                            public void run() {
-                                WdbShell.exec(MainActivity.this, "settings put global http_proxy :0; settings delete global global_http_proxy_host; settings delete global global_http_proxy_port; settings delete global global_http_proxy_exclusion_list");
-                            }
-                        }).start();
-                    }
-                }
-            } catch (Throwable ignored) { }
+            ui.removeCallbacks(autoCloseRunnable);
+            closeProxySilently();
         }
         super.onDestroy();
+    }
+
+    /** 退出/切后台时静默关闭代理：停止保活服务并复位系统代理（无权限时走无线调试 Shell）。 */
+    private void closeProxySilently() {
+        try {
+            if (sp == null) return;
+            if (!sp.getBoolean("enabled", false)) return;
+            sp.edit().putBoolean("enabled", false).apply();
+            stopService(new Intent(this, ProxyService.class));
+            try {
+                Settings.Global.putString(getContentResolver(), "http_proxy", ":0");
+                Settings.Global.putString(getContentResolver(), "global_http_proxy_host", null);
+                Settings.Global.putString(getContentResolver(), "global_http_proxy_port", null);
+                Settings.Global.putString(getContentResolver(), "global_http_proxy_exclusion_list", null);
+            } catch (SecurityException se) {
+                new Thread(new Runnable() {
+                    public void run() {
+                        WdbShell.exec(MainActivity.this, "settings put global http_proxy :0; settings delete global global_http_proxy_host; settings delete global global_http_proxy_port; settings delete global global_http_proxy_exclusion_list");
+                    }
+                }).start();
+            }
+        } catch (Throwable ignored) { }
     }
 
     private int dp(int v) {

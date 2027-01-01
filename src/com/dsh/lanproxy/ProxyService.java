@@ -14,6 +14,11 @@ public class ProxyService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable apply = new Runnable() {
         public void run() {
+            SharedPreferences sp = getSharedPreferences("lanproxy", MODE_PRIVATE);
+            if (!sp.getBoolean("enabled", false)) {
+                stopSelf();
+                return;
+            }
             applyProxy();
             handler.postDelayed(this, 30000);
         }
@@ -90,7 +95,6 @@ public class ProxyService extends Service {
             Settings.Global.putString(getContentResolver(), "global_http_proxy_host", host);
             Settings.Global.putString(getContentResolver(), "global_http_proxy_port", port);
             Settings.Global.putString(getContentResolver(), "global_http_proxy_exclusion_list", "localhost,127.0.0.1");
-            sp.edit().putBoolean("enabled", true).apply();
         } catch (SecurityException e) {
             if (sp.getBoolean("wdb_paired", false) || "wireless".equals(sp.getString("auth_source", ""))) {
                 final String cmd = "settings put global http_proxy " + host + ":" + port
