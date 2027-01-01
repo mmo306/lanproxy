@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -187,6 +188,31 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    @Override
+    protected void onDestroy() {
+        if (isFinishing()) {
+            try {
+                if (sp.getBoolean("enabled", false)) {
+                    sp.edit().putBoolean("enabled", false).apply();
+                    stopService(new Intent(this, ProxyService.class));
+                    try {
+                        Settings.Global.putString(getContentResolver(), "http_proxy", ":0");
+                        Settings.Global.putString(getContentResolver(), "global_http_proxy_host", null);
+                        Settings.Global.putString(getContentResolver(), "global_http_proxy_port", null);
+                        Settings.Global.putString(getContentResolver(), "global_http_proxy_exclusion_list", null);
+                    } catch (SecurityException se) {
+                        new Thread(new Runnable() {
+                            public void run() {
+                                WdbShell.exec(MainActivity.this, "settings put global http_proxy :0; settings delete global global_http_proxy_host; settings delete global global_http_proxy_port; settings delete global global_http_proxy_exclusion_list");
+                            }
+                        }).start();
+                    }
+                }
+            } catch (Throwable ignored) { }
+        }
+        super.onDestroy();
+    }
+
     private int dp(int v) {
         return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
     }
@@ -302,9 +328,11 @@ public class MainActivity extends Activity {
         scroll.setFillViewport(true);
         scroll.setFitsSystemWindows(true);
 
+        final boolean land = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(18), dp(18), dp(18), dp(18));
+        if (land) root.setPadding(dp(14), dp(10), dp(14), dp(10));
+        else root.setPadding(dp(18), dp(18), dp(18), dp(18));
 
         LinearLayout brand = new LinearLayout(this);
         brand.setOrientation(LinearLayout.HORIZONTAL);
@@ -317,8 +345,27 @@ public class MainActivity extends Activity {
         brand.addView(appTitle);
         root.addView(brand);
         TextView sub = title("把系统 HTTP 代理指向局域网内的代理服务器", 13, MUTED, false);
-        sub.setPadding(0, dp(4), 0, dp(16));
+        sub.setPadding(0, dp(4), 0, land ? dp(8) : dp(16));
         root.addView(sub);
+
+        LinearLayout leftCol, rightCol;
+        if (land) {
+            LinearLayout cols = new LinearLayout(this);
+            cols.setOrientation(LinearLayout.HORIZONTAL);
+            cols.setBaselineAligned(false);
+            leftCol = new LinearLayout(this);
+            leftCol.setOrientation(LinearLayout.VERTICAL);
+            rightCol = new LinearLayout(this);
+            rightCol.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            llp.rightMargin = dp(10);
+            cols.addView(leftCol, llp);
+            cols.addView(rightCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            root.addView(cols, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else {
+            leftCol = root;
+            rightCol = root;
+        }
 
         // 本机 IP 卡片
         LinearLayout ipCard = card();
@@ -360,7 +407,7 @@ public class MainActivity extends Activity {
             public void onClick(View v) { showLanDialog(loadCachedDevices()); }
         });
         ipCard.addView(lanCacheLink, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(ipCard);
+        leftCol.addView(ipCard);
 
         // 授权模块（可折叠：点击标题展开/收起二级内容）
         LinearLayout authCard = card();
@@ -457,7 +504,7 @@ public class MainActivity extends Activity {
                 sp.edit().putBoolean("auth_expanded", show).apply();
             }
         });
-        root.addView(authCard);
+        leftCol.addView(authCard);
 
         // 代理地址卡片
         LinearLayout proxyCard = card();
@@ -503,7 +550,7 @@ public class MainActivity extends Activity {
         resultText = title("", 13, TEXT, false);
         resultText.setPadding(0, dp(4), 0, 0);
         proxyCard.addView(resultText);
-        root.addView(proxyCard);
+        rightCol.addView(proxyCard);
 
         // 配置方案卡片
         LinearLayout profileCard = card();
@@ -548,7 +595,7 @@ public class MainActivity extends Activity {
         Button delProfile = button("删除配置", false);
         prow.addView(delProfile, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         profileCard.addView(prow);
-        root.addView(profileCard);
+        rightCol.addView(profileCard);
 
         // 关于模块（独立卡片，默认收起，放最底部；含检查更新与作者/仓库/酷安/版本）
         LinearLayout aboutCard = card();
@@ -628,7 +675,7 @@ public class MainActivity extends Activity {
                 sp.edit().putBoolean("about_expanded", show).apply();
             }
         });
-        root.addView(aboutCard);
+        rightCol.addView(aboutCard);
 
         scroll.addView(root);
         spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
