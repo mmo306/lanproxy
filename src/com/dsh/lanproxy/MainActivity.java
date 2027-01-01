@@ -350,8 +350,11 @@ public class MainActivity extends Activity {
         brand.addView(appTitle);
         root.addView(brand);
         TextView sub = title("把系统 HTTP 代理指向局域网内的代理服务器", 13, MUTED, false);
-        sub.setPadding(0, dp(4), 0, land ? dp(8) : dp(16));
+        sub.setPadding(0, dp(4), 0, dp(6));
         root.addView(sub);
+        TextView exitTip = title("提示：按返回键退出应用会自动关闭代理；切到后台不受影响", 12, MUTED, false);
+        exitTip.setPadding(0, 0, 0, land ? dp(8) : dp(14));
+        root.addView(exitTip);
 
         LinearLayout leftCol, rightCol;
         if (land) {
