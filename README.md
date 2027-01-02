@@ -59,3 +59,24 @@ adb shell pm grant com.dsh.lanproxy android.permission.WRITE_SECURE_SETTINGS
 所有版本 APK 与每次更新说明见 **[Releases](../../releases)**。
 
 作者：@维西小e ｜ 仓库：@delay no more(mmo306) ｜ 酷安：@广东人过冬靠的是一身正气
+
+## ☕ 支持 lanproxy
+
+lanproxy 完全免费，没有广告，也没有跟踪，是我用自己的时间修改和维护的。如果你喜欢，请我喝杯咖啡，可以帮助我继续改进它。谢谢！
+
+<a href="https://afdian.com/a/mmo306"><img src="docs/afdian.png" width="260" alt="Buy me a coffee" /></a>
+
+<br/>
+
+## 同作者其他作品
+
+<table>
+  <tr>
+    <td width="150" align="center"><a href="https://github.com/mmo306/MyBBTV"><img src="docs/mybbtv_icon.png" width="110" alt="MyBB TV" /></a></td>
+    <td>
+      <a href="https://github.com/mmo306/MyBBTV"><b>MyBB TV（MyBBTV）</b></a><br/>
+      开源 B站第三方 Android TV 电视客户端，仿云视听小电视界面：全屏视频流、弹幕字幕、空降助手 SponsorBlock、合集、稍后再看、历史进度、收藏夹、搜索番剧、投币三连、1080P / 4K；Kotlin + Media3，支持 Android TV / 电视盒子 / 手机 / 平板。
+    </td>
+  </tr>
+</table>
+
